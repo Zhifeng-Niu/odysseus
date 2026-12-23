@@ -29,7 +29,8 @@ export interface WaypointRun {
   checkpointSha: string | null;
 }
 
-const DEFAULT_MAX_ITERATIONS = 20;
+/** A real coding waypoint explores, implements, tests and verifies; 20 was too few for GLM. */
+export const DEFAULT_MAX_ITERATIONS = 60;
 const DEFAULT_MISSION = 'improve the codebase you are working in';
 const CHECKPOINT_LABEL_MAX = 40;
 const DONE_PATTERN = /\bDONE\b\s*$/;

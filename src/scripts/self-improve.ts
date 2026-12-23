@@ -37,7 +37,22 @@ interface CliArgs {
   cwd: string;
   curvePath: string;
   tracePath: string | undefined;
+  maxIterations: number;
 }
+
+const DEFAULT_MAX_ITERATIONS = 60;
+
+/**
+ * Written after watching a live waypoint spend all twenty of its calls
+ * surveying the repository: the mission has to say where the contract is
+ * and what not to read.
+ */
+const MISSION =
+  'You improve this codebase one verified waypoint at a time. Work economically: read only what the task needs — ' +
+  'do not survey the repository or unrelated docs. When the goal names a baseline task, its definition in ' +
+  'src/measure/baseline-tasks.ts is the exact contract (its scripted steps and acceptance): implement the capability ' +
+  'with unit tests, register new tools in src/tools/default-registry.ts, keep `npm run typecheck` and `npm test` green, ' +
+  'then respond DONE. Files listed in src/improve/control-plane.ts are protected: never edit them.';
 
 function parseArgs(argv: readonly string[]): CliArgs {
   const goals: string[] = [];
@@ -45,6 +60,7 @@ function parseArgs(argv: readonly string[]): CliArgs {
   let cwd = process.cwd();
   let curvePath = resolve(process.cwd(), DEFAULT_CURVE);
   let tracePath: string | undefined = resolve(process.cwd(), DEFAULT_TRACE);
+  let maxIterations = DEFAULT_MAX_ITERATIONS;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] ?? '';
     const next = argv[i + 1];
@@ -52,23 +68,25 @@ function parseArgs(argv: readonly string[]): CliArgs {
     else if (arg === '--loop' && next !== undefined) loop = Number(next);
     else if (arg === '--cwd' && next !== undefined) cwd = resolve(next);
     else if (arg === '--curve' && next !== undefined) curvePath = resolve(next);
+    else if (arg === '--max-iterations' && next !== undefined) maxIterations = Number(next);
     else if (arg === '--no-trace') tracePath = undefined;
     else if (arg === '--trace' && next !== undefined) tracePath = resolve(next);
     i += arg.startsWith('--') && next !== undefined && arg !== '--no-trace' ? 1 : 0;
   }
-  return { goals, loop, cwd, curvePath, tracePath };
+  return { goals, loop, cwd, curvePath, tracePath, maxIterations };
 }
 
 function usage(): never {
   console.error(
-    'Usage: self-improve [--goal "<proposal>" ...] [--loop N] [--cwd <repo>] [--curve <path>] [--trace <path> | --no-trace]'
+    'Usage: self-improve [--goal "<proposal>" ...] [--loop N] [--cwd <repo>] [--curve <path>] ' +
+      '[--max-iterations N] [--trace <path> | --no-trace]'
   );
   process.exit(1);
 }
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  if (Number.isNaN(args.loop)) usage();
+  if (Number.isNaN(args.loop) || Number.isNaN(args.maxIterations)) usage();
 
   loadDotenv(resolve(process.cwd(), '.env'));
   const cfg = loadConfig();
@@ -81,7 +99,7 @@ async function main(): Promise<void> {
   });
   const trace = args.tracePath ? createTraceRecorder(args.tracePath) : undefined;
   const registry = createDefaultRegistry();
-  const mission = 'improve the codebase you are working in; follow its test conventions';
+  const mission = MISSION;
 
   let entries: readonly CurveEntry[];
   if (args.goals.length > 0) {
@@ -95,6 +113,7 @@ async function main(): Promise<void> {
       ...(trace ? { trace } : {}),
       mission,
       measure: () => measureInRepo(args.cwd),
+      maxIterations: args.maxIterations,
       ...(args.loop !== undefined ? { maxCycles: args.loop } : {}),
     });
   } else {
@@ -107,6 +126,7 @@ async function main(): Promise<void> {
       lessonsPath: resolve(args.curvePath, '..', 'lessons.jsonl'),
       ...(trace ? { trace } : {}),
       mission,
+      maxIterations: args.maxIterations,
       tasks: BASELINE_TASKS,
       knownGapIds: EXPECTED_GAP_IDS,
     });

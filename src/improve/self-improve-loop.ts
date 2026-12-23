@@ -23,6 +23,7 @@ export interface LoopOptions {
   knownGapIds?: readonly string[];
   trace?: TraceRecorder;
   mission?: string;
+  maxIterations?: number;
 }
 
 export type LoopStop = 'cycles' | 'no-proposals' | 'stalled';
@@ -87,6 +88,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       },
       ...(options.trace ? { trace: options.trace } : {}),
       ...(options.mission !== undefined ? { mission: options.mission } : {}),
+      ...(options.maxIterations !== undefined ? { maxIterations: options.maxIterations } : {}),
     });
     if (entry) entries.push(entry);
   }

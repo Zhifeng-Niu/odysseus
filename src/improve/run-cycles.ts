@@ -49,6 +49,8 @@ export interface RunCyclesOptions {
   source?: ProposalSource;
   maxCycles?: number;
   controlPlane?: boolean;
+  /** LLM calls one waypoint may make before it is cut off (default 60). */
+  maxIterations?: number;
 }
 
 /**
@@ -88,6 +90,7 @@ async function runOneCycle(goal: string, options: RunCyclesOptions): Promise<Cur
           ...traceOption,
           ...(options.mission !== undefined ? { mission: options.mission } : {}),
           ...(lessons.length > 0 ? { lessons } : {}),
+          ...(options.maxIterations !== undefined ? { maxIterations: options.maxIterations } : {}),
         });
         const acceptance = options.acceptance?.(waypointGoal);
         const report = await verifyWaypoint(
