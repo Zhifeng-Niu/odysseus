@@ -150,3 +150,44 @@ describe('dedupeProposals', () => {
     expect(again.map((proposal) => proposal.id)).toEqual(first.map((proposal) => proposal.id));
   });
 });
+
+describe('generateProposals from probes', () => {
+  const probe = (id: string, passed: boolean) => ({ id: id as never, passed, reason: passed ? '' : `${id} is not implemented` });
+
+  it('proposes closing each failing gap probe with the probes dimension and the policy location', () => {
+    const proposals = generateProposals({
+      summary: summary(['hello-file', 'grep-search', 'glob-find']),
+      tasks,
+      knownGapIds: [],
+      lessons: [],
+      curve: [],
+      probes: [probe('injection-quarantine', true), probe('history-compaction', false), probe('token-budget', false)],
+      knownGapProbeIds: ['history-compaction', 'token-budget'],
+    });
+
+    expect(proposals.map((proposal) => [proposal.id, proposal.origin, proposal.expectedDimension])).toEqual([
+      ['gap-probe:history-compaction', 'gap', 'probes'],
+      ['gap-probe:token-budget', 'gap', 'probes'],
+    ]);
+    expect(proposals[0]?.goal).toBe('Make the harness probe "history-compaction" pass: implement context compaction in src/agent/context.ts');
+    expect(proposals[0]?.reason).toMatch(/history-compaction is not implemented/);
+  });
+
+  it('ranks a failing sentinel probe as a regression above task gaps', () => {
+    const proposals = generateProposals({
+      summary: summary(['hello-file']),
+      tasks,
+      knownGapIds: ['grep-search', 'glob-find'],
+      lessons: [],
+      curve: [],
+      probes: [probe('path-confinement', false)],
+      knownGapProbeIds: [],
+    });
+
+    expect(proposals.map((proposal) => proposal.id)).toEqual([
+      'regression-probe:path-confinement',
+      'gap:grep-search',
+      'gap:glob-find',
+    ]);
+  });
+});

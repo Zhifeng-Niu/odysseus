@@ -153,12 +153,12 @@ describe('BASELINE_TASKS', () => {
     // A gap may pass once a cycle closes it (its id is promoted to the
     // sentinel list by human review); it may never be a brand-new failure.
     expect(failing.filter((id) => !EXPECTED_GAP_IDS.includes(id))).toEqual([]);
-    expect(summary.total).toBe(12);
+    expect(summary.total).toBe(17);
   }, 30_000);
 
-  it('records the exam after the 2026-12-23 live run: twelve sentinels, no open gaps', () => {
+  it('records the round-two exam: twelve sentinels and five open tool gaps', () => {
     expect(SENTINEL_TASK_IDS).toHaveLength(12);
-    expect(EXPECTED_GAP_IDS).toHaveLength(0);
+    expect(EXPECTED_GAP_IDS).toEqual(['multi-edit', 'patch-apply', 'regex-edit', 'tree-list', 'undo-edit']);
   });
 
   it('seeds the files its scripts rely on', () => {
