@@ -1,10 +1,12 @@
 # Odysseus v2 — RSI-Centered Redesign
 
 **Date**: 2026-12-23
-**Status**: Approved (pending implementation)
+**Status**: Approved — 从零重建进行中（autodev dec23）
 **Supersedes**:
 - `edc3603` "identity anchor flip — personal agent primary, coding is a capability"（身份锚重置）
 - [2026-07-18-odysseus-restart-design.md](./2026-07-18-odysseus-restart-design.md) 中 "focused Coding Agent" 的组织定位（其机制设计大部分仍有效，见 §3）
+
+> **2026-12-23 更新（从零重建）**：旧 Spike 已剥离为最小骨架（87e6da9），完整历史只读保留在分支 `claude/recursive-self-improvement-agent-e39c14`（79b9f97）。§3 裁决表据此转为**历史依据**（决定哪些机制值得按新拓扑重建），§4 的 R1 由「物理重组」改为「从零重建」。
 
 ---
 
@@ -49,7 +51,7 @@
 
 ## 2. 新架构：三层围绕 RSI 环
 
-现有 12 个 src 目录重组为三层，全部围绕已验证的承重件 [src/eval/self-improve-core.ts](../../../src/eval/self-improve-core.ts)（M2 留优汰劣状态机，M4 live 首圈已过）：
+三层围绕已验证的承重件——留优汰劣状态机（旧分支 `claude/recursive-self-improvement-agent-e39c14` 的 `src/eval/self-improve-core.ts`，M2 落地、M4 live 首圈已过）——从零重建：
 
 ```
         ┌──────────────────────────────────────────┐
@@ -88,13 +90,13 @@ src/
 └── scripts/       # CLI 入口：self-improve（主入口）、fitness、task-baseline
 ```
 
-目录改名是 R1 的一部分（§4 路线图）；机制先于门牌，R1 只做物理重组不改行为。
+拓扑由 R1 从零重建落地（§4 路线图）；标「原 …」的条目指旧树中的对应物。
 
 ---
 
-## 3. 存量模块逐块裁决表
+## 3. 存量模块逐块裁决表（历史依据）
 
-覆盖 src/ 全部 12 个目录与关键文件，无一遗漏。
+覆盖旧 src/ 全部 12 个目录与关键文件，无一遗漏。旧树已剥离：本表决定哪些机制值得按新拓扑重建、哪些不带入。
 
 | 现位置 | 裁决 | 去向 / 理由 |
 |---|---|---|
@@ -142,10 +144,10 @@ src/
 
 延续 M1-M4 编号，进入 R 系列（Redesign）。每个里程碑有硬验收判据；「检验合格后自动合入」约定继续生效（全量测试 + build + tsc 通过即 ff main）。
 
-### R1 — 物理重组 + 裁剪（机制先于门牌）
-- 按 §2.1 拆 `src/cerebellum/` → `improve/` + `propose/` + agent 层；`src/eval/` → `measure/`；`src/ithaca/` → `personal/`
-- 落地 §3 裁决表：裁 dream-gate/circadian、voyage-stats 展示层、lesson-loop-demo；冻结 TUI
-- **验收**：全量测试绿灯、`measureFitness` 分数不低于重组前基线（8.00 = M1 基线 8 分满 + 单元 2 分中的对应值）、rsi-curve 可继续追加
+### R1 — 从零重建 Iteration 0（原「物理重组」；旧树已于 87e6da9 剥离）
+- 从最小骨架按 §2.1 三层拓扑重建；已验证的 RSI 承重件（self-improve-core / fitness / control-plane / rsi-curve / checkpoint / rollback / exec）从只读分支 `claude/recursive-self-improvement-agent-e39c14` 移植，其余模块按需最小化重建，不整体搬回旧树
+- §3 裁决表是取舍依据：标「保留收编」的机制按新拓扑重建；标「裁剪 / 降级 / 冻结」的不带入
+- **验收**：全量测试绿灯、build + tsc 干净、三层目录成形、self-improve CLI 可在临时仓库跑通一圈 scripted 留优汰劣
 
 ### R2 — fitness 升级：真实任务分布
 - live 任务分布（M4 生活域扩样已到 15 任务，live 0.93）升级为 fitness 主度量；scripted 套件降为确定性回归哨兵

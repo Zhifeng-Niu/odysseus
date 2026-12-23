@@ -1,26 +1,43 @@
-# Odysseus Spike — Codebase Guide
+# Odysseus — Codebase Guide
 
 ## Project Status
 
-Spike Phase of Odysseus v2. Iteration 0 is hand-written; from Iteration 1 the agent uses Cerebellum to extend itself.
+From-zero rebuild (2026-12-23) of Odysseus as an agent whose only main loop is
+recursive self-improvement (RSI). The tree is a minimal skeleton; everything
+else is built against the blueprint
+`docs/superpowers/specs/2026-12-23-rsi-centered-redesign.md`.
+
+The previous tree (~15k LOC: voyage loop, dreamer, curiosity, TUI, Ithaca) is
+preserved read-only on branch `claude/recursive-self-improvement-agent-e39c14`.
+It is a reference for proven implementations (`git show <branch>:<path>`), not
+code to copy back wholesale.
 
 ## Architecture
 
-Single TypeScript ESM package, ~1500 LOC across 20 source files at Iteration 0 (the original design spec estimated ~530; actual came in larger once all primitives, retry logic, and the orchestrator were wired together):
-- `src/agent/` — outer loop, context, prompt builder
-- `src/llm/` — GLM-5.2 provider (OpenAI-compatible), retry
-- `src/tools/` — registry, file tools, git tool
-- `src/cerebellum/` — waypoint, checkpoint, verify, rollback, strategy, orchestrator
-- `src/trace/` — JSONL writer
-- `src/util/` — `execFileNoThrow` (shell-free subprocess)
+Single TypeScript ESM package. One loop, three layers:
+
+measure (deterministic fitness) → mutate (self-editing waypoint with
+checkpoint / verify / rollback) → guard (control plane) → keep or revert →
+record (rsi-curve) → propose (lessons → self-generated proposals)
+
+- `src/measure/` — fitness, task suite, artifact verification, behavioral probes
+- `src/improve/` — cycle state machine, control-plane guard, rsi-curve, checkpoint/rollback, verify
+- `src/propose/` — lessons, proposal engine, backlog, memory
+- `src/agent/` — waypoint runner, LLM loop
+- `src/llm/`, `src/tools/`, `src/trace/`, `src/util/` — substrate
+- `src/scripts/` — CLI entries; `self-improve` is the main one
 
 ## Key Constraints
 
-- Every file < 300 lines (violation triggers self-refactor waypoint)
-- All subprocess calls go through `execFileNoThrow` — NEVER `child_process.exec` (injection risk; the safety hook will reject it)
-- All LLM access through `LLMProvider` interface
+- Every file < 300 lines; the real criterion is single responsibility
+- All subprocess calls go through `execFileNoThrow` — NEVER `child_process.exec` (injection risk)
+- All LLM access through the `LLMProvider` interface
 - Configuration via env vars only
-- Edits to `src/cerebellum/orchestrator.ts` require manual review
+- The control plane is human-reviewed: `src/improve/control-plane.ts` and the
+  paths it protects are never modified by a self-improvement cycle, and the
+  protected list may only grow
+- A self-improvement cycle runs only in an isolated throwaway git repo, never
+  in the checkout it is launched from
 
 ## Build & Test
 
