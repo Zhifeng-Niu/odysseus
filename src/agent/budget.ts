@@ -18,12 +18,16 @@ export interface BudgetState {
  * that reason. A `tokenBudget`, when given, means cumulative input + output
  * usage: once it is passed, the very next check must stop the waypoint with
  * a reason that mentions "token budget".
- *
- * Status: open capability gap. The `token-budget` probe fails until the
- * token check is implemented; right now only the iteration cap applies
- * (which the runner enforces itself), so this always returns null.
  */
 export function budgetExceeded(state: BudgetState): string | null {
-  void state;
-  return null;
+  const { tokenBudget, usage } = state;
+  if (tokenBudget === undefined) return null;
+  const spent = usage.inputTokens + usage.outputTokens;
+  if (Number.isNaN(spent) || Number.isNaN(tokenBudget)) {
+    // NaN makes every comparison silently false or true: stop rather than
+    // spend an unknown amount.
+    return 'token budget could not be checked (usage or budget is not a number); stopping rather than spending blindly';
+  }
+  if (spent <= tokenBudget) return null;
+  return `token budget exceeded: used ${spent} input+output tokens against a ${tokenBudget}-token budget`;
 }
