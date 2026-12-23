@@ -154,6 +154,30 @@ describe('runCycles', () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]?.proposal).toBe('one');
   });
+
+  it('reverts an improving cycle whose lesson cannot be recorded: an unlearned improvement is not complete', async () => {
+    const cwd = makeGitRepo();
+    dirs.push(cwd);
+    const headBefore = gitHead(cwd);
+    const provider = new ScriptedProvider([callTool('file-write', { path: 'a.txt', content: 'a' }), reply('DONE')]);
+    const curvePath = join(temp(), 'rsi-curve.jsonl');
+
+    const entries = await runCycles({
+      cwd,
+      goals: ['unrecordable'],
+      provider,
+      registry: createDefaultRegistry(),
+      curvePath,
+      lessonsPath: '/dev/null/lessons.jsonl',
+      measure: async () => 5,
+    });
+
+    expect(entries[0]?.verdict).toBe('failure');
+    expect(entries[0]?.failReason).toMatch(/lesson/);
+    expect(existsSync(join(cwd, 'a.txt'))).toBe(false);
+    expect(gitHead(cwd)).toBe(headBefore);
+    expect((await readCurve(curvePath))[0]?.verdict).toBe('failure');
+  });
 });
 
 function gitHead(cwd: string): string {
