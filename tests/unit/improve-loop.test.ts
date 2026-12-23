@@ -368,3 +368,42 @@ describe('runSelfImprovementLoop with seeded experience', () => {
     expect(dreamPrompt).toContain('add grep: success, 4 iterations, 2 tool calls, 2 exploration');
   }, 60_000);
 });
+
+describe('authoring waypoints leave no trace but the frozen task', () => {
+  const junkDream = JSON.stringify({
+    directions: [
+      {
+        id: 'repo-map',
+        aspiration: 'one-call repository map',
+        rationale: 'exploration dominates',
+        evidence: 'wp1',
+        expectedDimension: 'iterations',
+        taskHint: 'one call lists the module tree',
+      },
+    ],
+    weaknesses: [],
+    uncertainties: [],
+  });
+
+  it('discards every other file an authoring waypoint wrote, and nothing lands in a checkpoint', async () => {
+    const f = directionFixture();
+    writeFileSync(join(f.cwd, 'leftover-from-before.txt'), 'junk from an earlier attempt');
+    const provider = new ScriptedProvider([
+      reply(junkDream),
+      callTool('file-write', { path: 'tests/zz-probe.test.ts', content: 'expect(1).toBe(2)' }, 'j1'),
+      callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: REPO_MAP_TASK }, 'a1'),
+      reply('DONE'),
+      reply(EMPTY_DREAM_JSON),
+    ]);
+
+    await runSelfImprovementLoop({ ...v3Options(f, provider), cycles: 1 });
+
+    expect(existsSync(join(f.cwd, 'tests/zz-probe.test.ts'))).toBe(false);
+    expect(existsSync(join(f.cwd, 'leftover-from-before.txt'))).toBe(false);
+    expect(existsSync(join(f.cwd, 'src/measure/authored/repo-map.task.json'))).toBe(true);
+    expect(gitIn(f.cwd, 'status', '--porcelain').trim()).toBe('');
+    const history = gitIn(f.cwd, 'log', '--name-only', '--format=%h');
+    expect(history).not.toContain('zz-probe');
+    expect(history).not.toContain('leftover-from-before');
+  }, 60_000);
+});
