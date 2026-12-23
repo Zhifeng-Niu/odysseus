@@ -2,6 +2,7 @@ import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { truncateForLLM } from '../util/truncate.js';
 import { quarantineExternalContent } from '../util/quarantine.js';
+import { recordEdit } from './undo.js';
 import type { Tool, ToolContext, ToolResult } from './types.js';
 
 const DEFAULT_LINE_LIMIT = 1000;
@@ -292,6 +293,10 @@ export class MultiEditTool implements Tool {
         }
       }
       const applied: string[] = [];
+      // One journal entry per distinct path, holding the batch's original
+      // content: undoing a multi-edit restores the pre-batch state for that
+      // file in a single step.
+      const journaled = new Set<string>();
       for (const entry of entries) {
         const original = contents.get(entry.path) as string;
         const occurrences = original.split(entry.oldString).length - 1;
@@ -310,6 +315,10 @@ export class MultiEditTool implements Tool {
               `atomic batch failed: edits[${entry.index}]: oldString ambiguous: ${occurrences} matches in ` +
               `${entry.path}. Include more context or set replaceAll. (no files were written)`,
           };
+        }
+        if (!journaled.has(entry.path)) {
+          journaled.add(entry.path);
+          await recordEdit(ctx, entry.path, original);
         }
         contents.set(
           entry.path,
@@ -412,7 +421,7 @@ export class FileEditTool implements Tool {
       return { ok: false, error: 'oldString or regex required' };
     }
     if (hasRegex) {
-      return this.executeRegex(args, resolved.path);
+      return this.executeRegex(args, resolved.path, ctx);
     }
     const oldString = args.oldString;
     if (typeof oldString !== 'string' || oldString === '') {
@@ -435,6 +444,9 @@ export class FileEditTool implements Tool {
           error: `oldString ambiguous: ${occurrences} matches in ${path}. Use file-write, include more context, or set replaceAll.`,
         };
       }
+      // Record before writing: the undo journal stores what this edit is
+      // about to replace. Best-effort — it can never fail the edit.
+      await recordEdit(ctx, path, original);
       await writeFile(
         path,
         replaceAll ? original.split(oldString).join(newString) : original.replace(oldString, newString),
@@ -462,7 +474,8 @@ export class FileEditTool implements Tool {
    */
   private async executeRegex(
     args: Record<string, unknown>,
-    path: string
+    path: string,
+    ctx: ToolContext
   ): Promise<ToolResult> {
     const compiled = compileEditRegex(args.regex, args.flags);
     if (!compiled.ok) return compiled;
@@ -483,6 +496,8 @@ export class FileEditTool implements Tool {
       if (occurrences === 0) {
         return { ok: false, error: `regex ${compiled.regex.source} not found in ${path}` };
       }
+      // Record before writing, like literal mode: best-effort, never fatal.
+      await recordEdit(ctx, path, original);
       const updated = original.replace(compiled.regex, replacement);
       await writeFile(path, updated, 'utf8');
       return {
