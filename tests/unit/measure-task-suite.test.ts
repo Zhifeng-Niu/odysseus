@@ -131,9 +131,9 @@ describe('runTaskSuite', () => {
 });
 
 describe('BASELINE_TASKS', () => {
-  it('has twelve uniquely named tasks, each with a goal, a script and an acceptance', () => {
+  it('has seventeen uniquely named tasks, each with a goal, a script and an acceptance', () => {
     const ids = BASELINE_TASKS.map((task) => task.id);
-    expect(new Set(ids).size).toBe(12);
+    expect(new Set(ids).size).toBe(17);
     for (const task of BASELINE_TASKS) {
       expect(task.goal.length).toBeGreaterThan(0);
       expect(task.steps().length).toBeGreaterThan(0);

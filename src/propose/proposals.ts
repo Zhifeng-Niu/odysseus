@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { CurveEntry, ProposalSource } from '../improve/rsi-curve.js';
 import type { TaskCase, TaskSuiteSummary } from '../measure/task-suite.js';
+import { PROBE_TITLES, type ProbeId } from '../measure/probes.js';
 import type { Lesson } from './lessons.js';
 
 export type ProposalOrigin = 'regression' | 'gap' | 'lesson';
@@ -23,6 +24,10 @@ export interface ProposalInputs {
   knownGapIds: readonly string[];
   lessons: readonly Lesson[];
   curve: readonly CurveEntry[];
+  /** Harness probe results from the same measurement, when it took them. */
+  probes?: readonly { id: string; passed: boolean; reason: string }[];
+  /** Probe ids that are known headroom; a failing probe outside them is a regression. */
+  knownGapProbeIds?: readonly string[];
 }
 
 const RETRY_PREFIX = 'Retry: ';
@@ -30,10 +35,11 @@ const MAX_RETRIES_PER_GOAL = 2;
 
 /**
  * Turns evidence into proposals, most urgent first: regressions (something
- * that used to work broke), then known gaps (headroom), then retries that
- * carry a lesson. A goal that has since improved is never retried, a goal
- * that already failed twice as a retry is left alone, and a rejected lesson
- * — one that touched the control plane — never becomes a proposal.
+ * that used to work broke — tasks, then probes), then known gaps (task
+ * gaps, then probe gaps), then retries that carry a lesson. A goal that has
+ * since improved is never retried, a goal that already failed twice as a
+ * retry is left alone, and a rejected lesson — one that touched the control
+ * plane — never becomes a proposal.
  */
 export function generateProposals(inputs: ProposalInputs): Proposal[] {
   const failing = inputs.summary.results.filter((result) => !result.passed);
@@ -58,6 +64,23 @@ export function generateProposals(inputs: ProposalInputs): Proposal[] {
     (knownGap ? gaps : regressions).push(proposal);
   }
 
+  const probeRegressions: Proposal[] = [];
+  const probeGaps: Proposal[] = [];
+  for (const probe of inputs.probes ?? []) {
+    if (probe.passed) continue;
+    const title = PROBE_TITLES[probe.id as ProbeId] ?? probe.id;
+    const knownGap = (inputs.knownGapProbeIds ?? []).includes(probe.id);
+    const proposal: Proposal = {
+      id: knownGap ? `gap-probe:${probe.id}` : `regression-probe:${probe.id}`,
+      goal: `Make the harness probe "${probe.id}" pass: ${title}`,
+      source: 'engine',
+      origin: knownGap ? 'gap' : 'regression',
+      expectedDimension: 'probes',
+      reason: knownGap ? `${probe.reason}` : `regression: probe ${probe.id} used to pass: ${probe.reason}`,
+    };
+    (knownGap ? probeGaps : probeRegressions).push(proposal);
+  }
+
   const retries = inputs.lessons
     .filter((lesson) => lesson.kind === 'failed' && !lesson.goal.startsWith(RETRY_PREFIX))
     .filter((lesson) => !hasImproved(inputs.curve, lesson.goal))
@@ -71,7 +94,7 @@ export function generateProposals(inputs: ProposalInputs): Proposal[] {
       reason: `lesson: ${lesson.goal} ${lesson.detail}`,
     }));
 
-  return dedupeProposals([...regressions, ...gaps, ...retries]);
+  return dedupeProposals([...regressions, ...probeRegressions, ...gaps, ...probeGaps, ...retries]);
 }
 
 export function dedupeProposals(proposals: readonly Proposal[]): Proposal[] {

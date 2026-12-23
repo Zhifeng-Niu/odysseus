@@ -27,6 +27,7 @@ import { runCycles } from '../improve/run-cycles.js';
 import { runSelfImprovementLoop } from '../improve/self-improve-loop.js';
 import { measureInRepo } from '../measure/measure-in-repo.js';
 import { BASELINE_TASKS, EXPECTED_GAP_IDS } from '../measure/baseline-tasks.js';
+import { EXPECTED_GAP_PROBE_IDS } from '../measure/probes.js';
 
 const DEFAULT_CURVE = 'rsi-curve.jsonl';
 const DEFAULT_TRACE = '.odysseus/events.jsonl';
@@ -129,6 +130,7 @@ async function main(): Promise<void> {
       maxIterations: args.maxIterations,
       tasks: BASELINE_TASKS,
       knownGapIds: EXPECTED_GAP_IDS,
+      knownGapProbeIds: EXPECTED_GAP_PROBE_IDS,
     });
     entries = result.entries;
     console.log(`loop stopped: ${result.stopped}`);

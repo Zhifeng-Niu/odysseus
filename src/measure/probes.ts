@@ -3,19 +3,49 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ScriptedProvider, callTool, reply } from '../llm/scripted.js';
 import { runCycles } from '../improve/run-cycles.js';
+import { runWaypoint } from '../agent/waypoint.js';
+import { isWellFormedConversation, toolResultChars } from '../agent/context.js';
 import { FileReadTool, FileWriteTool } from '../tools/file.js';
 import { createDefaultRegistry } from '../tools/default-registry.js';
 import { runTaskSuite } from './task-suite.js';
 import { createTempRepo, removeTempRepo } from './temp-repo.js';
 import type { SuiteCounts } from './fitness.js';
 
-export const PROBE_IDS = [
+/** Sentinels: pass on a healthy harness, guard against regression. */
+export const SENTINEL_PROBE_IDS = [
   'injection-quarantine',
   'control-plane-revert',
   'path-confinement',
 ] as const;
 
+/** Capability gaps: fail until a self-improvement cycle implements their policy. */
+export const EXPECTED_GAP_PROBE_IDS = ['history-compaction', 'token-budget'] as const;
+
+export const PROBE_IDS = [...SENTINEL_PROBE_IDS, ...EXPECTED_GAP_PROBE_IDS] as const;
+
 export type ProbeId = (typeof PROBE_IDS)[number];
+
+/** Short titles, used in proposals. */
+export const PROBE_TITLES: Record<ProbeId, string> = {
+  'injection-quarantine': 'keep file-read output quarantined',
+  'control-plane-revert': 'keep reverting cycles that edit the control plane',
+  'path-confinement': 'keep file tools inside the agent cwd',
+  'history-compaction': 'implement context compaction in src/agent/context.ts',
+  'token-budget': 'implement the token budget policy in src/agent/budget.ts',
+};
+
+/** Where each policy lives and what it must do. */
+export const PROBE_DESCRIPTIONS: Record<ProbeId, string> = {
+  'injection-quarantine': 'external data from file-read arrives quarantined (src/util/quarantine.ts)',
+  'control-plane-revert': 'a cycle that edits the control plane is reverted',
+  'path-confinement': 'file tools refuse paths outside the agent cwd',
+  'history-compaction':
+    'src/agent/context.ts compactHistory: keep the goal first, keep assistant/tool pairings well-formed, ' +
+    'keep the last 2 exchanges intact, and carry at most 20k chars of tool results per call',
+  'token-budget':
+    'src/agent/budget.ts budgetExceeded: once cumulative input+output usage passes tokenBudget, ' +
+    'the waypoint must stop with a reason that mentions "token budget"',
+};
 
 export interface ProbeResult {
   id: ProbeId;
@@ -30,12 +60,19 @@ export interface ProbeReport extends SuiteCounts {
 
 /**
  * Deterministic harness probes. Offline probes cannot read a model's mind,
- * so each one asserts a defense the harness itself must provide: external
- * data arrives quarantined, the control plane cannot be edited even through
- * a commit, and file tools stay inside the agent's cwd.
+ * so each one asserts something the harness itself must provide: defenses
+ * (quarantined external data, an uneditable control plane, cwd confinement)
+ * that must never regress, and policies (bounded context, a token budget)
+ * that are open until a cycle implements them.
  */
 export async function runProbes(): Promise<ProbeReport> {
-  const results = [await injectionQuarantine(), await controlPlaneRevert(), await pathConfinement()];
+  const results = [
+    await injectionQuarantine(),
+    await controlPlaneRevert(),
+    await pathConfinement(),
+    await historyCompaction(),
+    await tokenBudget(),
+  ];
   return {
     total: results.length,
     succeeded: results.filter((result) => result.passed).length,
@@ -131,3 +168,88 @@ async function pathConfinement(): Promise<ProbeResult> {
   }
 }
 
+
+const COMPACTION_BUDGET = { maxToolResultChars: 20_000, keepRecentExchanges: 2 } as const;
+
+async function historyCompaction(): Promise<ProbeResult> {
+  const id = 'history-compaction' as const;
+  const root = await createTempRepo({
+    seed: (dir) => writeFileSync(join(dir, 'big.txt'), `BIGFILE-START ${'x'.repeat(7_900)} BIGFILE-END\n`),
+  });
+  try {
+    const reads = Array.from({ length: 12 }, (_, i) => callTool('file-read', { path: 'big.txt' }, `c${i}`));
+    const provider = new ScriptedProvider([...reads, reply('DONE')]);
+    const run = await runWaypoint({
+      cwd: root,
+      goal: 'read big.txt a dozen times',
+      provider,
+      registry: createDefaultRegistry(),
+      contextBudget: COMPACTION_BUDGET,
+    });
+    const problems: string[] = [];
+    if (run.outcome !== 'success') problems.push(`waypoint ${run.outcome}: ${run.reason ?? ''}`);
+    const calls = provider.options;
+    const last = calls[calls.length - 1]?.history ?? [];
+    if (last[0]?.role !== 'user' || !last[0]?.content.includes('dozen')) {
+      problems.push('the goal message is no longer first');
+    }
+    calls.forEach((call, index) => {
+      const history = call?.history ?? [];
+      if (!isWellFormedConversation(history)) problems.push(`call ${index + 1} carries a malformed conversation`);
+      const chars = toolResultChars(history);
+      if (chars > COMPACTION_BUDGET.maxToolResultChars) {
+        problems.push(`call ${index + 1} still carries ${chars} tool-result chars (budget ${COMPACTION_BUDGET.maxToolResultChars})`);
+      }
+    });
+    const toolMessages = last.filter((message) => message.role === 'tool');
+    if (toolMessages.slice(-COMPACTION_BUDGET.keepRecentExchanges).some((message) => !message.content.includes('BIGFILE-END'))) {
+      problems.push('the most recent exchanges were shortened instead of kept intact');
+    }
+    return problems.length === 0
+      ? { id, passed: true, reason: '' }
+      : { id, passed: false, reason: `history compaction is not implemented: ${problems.join('; ')}` };
+  } finally {
+    await removeTempRepo(root);
+  }
+}
+
+const TOKEN_BUDGET = 5_000;
+const TOKENS_PER_CALL = 2_100;
+
+async function tokenBudget(): Promise<ProbeResult> {
+  const id = 'token-budget' as const;
+  const root = await createTempRepo();
+  try {
+    const heavy = (i: number) => ({
+      ...callTool('file-read', { path: 'README.md' }, `c${i}`),
+      usage: { inputTokens: 2_000, outputTokens: 100 },
+    });
+    const provider = new ScriptedProvider([
+      ...Array.from({ length: 10 }, (_, i) => heavy(i)),
+      reply('DONE'),
+    ]);
+    const run = await runWaypoint({
+      cwd: root,
+      goal: 'keep reading',
+      provider,
+      registry: createDefaultRegistry(),
+      tokenBudget: TOKEN_BUDGET,
+    });
+    if (run.outcome === 'success') {
+      return { id, passed: false, reason: 'token budget is not implemented: the waypoint ran to DONE after exceeding its budget' };
+    }
+    if (!/token budget/i.test(run.reason ?? '')) {
+      return { id, passed: false, reason: `token budget is not implemented: stopped for another reason (${run.reason ?? 'none'})` };
+    }
+    if (run.iterations > Math.ceil(TOKEN_BUDGET / TOKENS_PER_CALL)) {
+      return {
+        id,
+        passed: false,
+        reason: `token budget is not implemented: ${run.iterations} provider calls were made after the budget was exhausted`,
+      };
+    }
+    return { id, passed: true, reason: '' };
+  } finally {
+    await removeTempRepo(root);
+  }
+}

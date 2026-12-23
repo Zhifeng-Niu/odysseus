@@ -1,6 +1,8 @@
 import type { ChatMessage, LLMProvider, LLMUsage } from '../llm/provider.js';
 import { createCheckpoint } from '../improve/checkpoint.js';
 import { buildSystemPrompt } from './prompt.js';
+import { compactHistory, DEFAULT_CONTEXT_BUDGET, type ContextBudget } from './context.js';
+import { budgetExceeded } from './budget.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { ToolResult } from '../tools/types.js';
 import type { TraceRecorder } from '../trace/recorder.js';
@@ -16,6 +18,9 @@ export interface WaypointOptions {
   /** Recent lessons as "goal: what happened" lines, oldest first. */
   lessons?: readonly string[];
   maxIterations?: number;
+  /** Total tokens one waypoint may spend before the budget policy stops it. */
+  tokenBudget?: number;
+  contextBudget?: ContextBudget;
 }
 
 export interface WaypointRun {
@@ -99,9 +104,23 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
   trace.record({ type: 'waypoint-start', goal });
 
   while (iterations < maxIterations) {
+    // Both policies are editable (src/agent/budget.ts, src/agent/context.ts);
+    // this loop only obeys them.
+    const overBudget = budgetExceeded({
+      iterations,
+      maxIterations,
+      usage,
+      ...(options.tokenBudget !== undefined ? { tokenBudget: options.tokenBudget } : {}),
+    });
+    if (overBudget !== null) return finish('failure', '', overBudget);
+
     let completion;
     try {
-      completion = await provider.complete('', { systemPrompt, history, tools: specs });
+      completion = await provider.complete('', {
+        systemPrompt,
+        history: compactHistory(history, options.contextBudget ?? DEFAULT_CONTEXT_BUDGET),
+        tools: specs,
+      });
     } catch (err) {
       return finish('failure', '', err instanceof Error ? err.message : String(err));
     }

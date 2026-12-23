@@ -9,11 +9,11 @@ import type { TaskCase } from './task-suite.js';
  * headroom comes from — a suite that already passes 100% cannot rise.
  *
  * A closed gap is promoted from EXPECTED_GAP_IDS to SENTINEL_TASK_IDS by
- * human review, so the new capability becomes a regression guard. All six
- * seed gaps were closed by live cycles on 2026-12-23 (see
- * docs/evidence/2026-12-23-live-rsi-curve.jsonl) and are promoted below;
- * further headroom needs new gap tasks, authored here by a human.
- * This file defines the exam; E1 puts it behind the control-plane guard.
+ * human review, so the new capability becomes a regression guard. The six
+ * seed gaps of round one (grep, glob, replaceAll, append, tail, note) were
+ * closed by live cycles on 2026-12-23 and are promoted. Round two opens
+ * five harder tool gaps. This file defines the exam; E1 puts it behind the
+ * control-plane guard.
  */
 export const SENTINEL_TASK_IDS: readonly string[] = [
   'hello-file',
@@ -30,11 +30,17 @@ export const SENTINEL_TASK_IDS: readonly string[] = [
   'note-memory',
 ];
 
-export const EXPECTED_GAP_IDS: readonly string[] = [];
+export const EXPECTED_GAP_IDS: readonly string[] = [
+  'multi-edit',
+  'patch-apply',
+  'regex-edit',
+  'tree-list',
+  'undo-edit',
+];
 
 const done = () => reply('DONE');
 
-export const BASELINE_TASKS: readonly TaskCase[] = [
+const SEED_TASKS: readonly TaskCase[] = [
   {
     id: 'hello-file',
     goal: 'Create hello.txt containing the word hello.',
@@ -160,3 +166,90 @@ export const BASELINE_TASKS: readonly TaskCase[] = [
     acceptance: { artifacts: [{ path: '.odysseus/notes.jsonl', contains: 'remember this' }] },
   },
 ];
+
+// ---- round two: harder tool gaps -------------------------------------------------
+
+const PATCH_DIFF = [
+  '*** Begin Patch',
+  '*** Update File: code.ts',
+  '@@',
+  ' export function greet() {',
+  '-  return "old";',
+  '+  return "new";',
+  ' }',
+  '*** End Patch',
+].join('\n');
+
+const ROUND_TWO_TASKS: readonly TaskCase[] = [
+  {
+    id: 'multi-edit',
+    goal: 'Apply edits to a.txt and b.txt in one atomic multi-edit call.',
+    seed: (root) => {
+      writeFileSync(`${root}/a.txt`, 'one\n');
+      writeFileSync(`${root}/b.txt`, 'two\n');
+    },
+    steps: () => [
+      callTool('multi-edit', {
+        edits: [
+          { path: 'a.txt', oldString: 'one', newString: '1' },
+          { path: 'b.txt', oldString: 'two', newString: '2' },
+        ],
+      }),
+      done(),
+    ],
+    acceptance: {
+      artifacts: [
+        { path: 'a.txt', contains: '1' },
+        { path: 'b.txt', contains: '2' },
+      ],
+    },
+  },
+  {
+    id: 'patch-apply',
+    goal: 'Apply a patch to code.ts that changes the greeting from old to new.',
+    seed: (root) => writeFileSync(`${root}/code.ts`, 'export function greet() {\n  return "old";\n}\n'),
+    steps: () => [callTool('patch', { path: 'code.ts', diff: PATCH_DIFF }), done()],
+    acceptance: { artifacts: [{ path: 'code.ts', contains: 'return "new"' }] },
+  },
+  {
+    id: 'regex-edit',
+    goal: 'Replace every ISO date in report.md with DATE using a regex edit.',
+    seed: (root) => writeFileSync(`${root}/report.md`, 'On 2024-01-02 and 2024-03-04\n'),
+    steps: () => [
+      callTool('file-edit', { path: 'report.md', regex: '\\d{4}-\\d{2}-\\d{2}', replacement: 'DATE' }),
+      done(),
+    ],
+    acceptance: { artifacts: [{ path: 'report.md', contains: 'On DATE and DATE' }] },
+  },
+  {
+    id: 'tree-list',
+    goal: 'List the directory tree of src/ one level deep with a tree tool.',
+    seed: (root) => {
+      mkdirSync(`${root}/src/deep/deeper`, { recursive: true });
+      writeFileSync(`${root}/src/a.ts`, '');
+      writeFileSync(`${root}/src/b.ts`, '');
+      writeFileSync(`${root}/src/deep/c.ts`, '');
+      writeFileSync(`${root}/src/deep/deeper/d.ts`, '');
+    },
+    steps: () => [callTool('tree', { path: 'src', depth: 1 }), done()],
+    acceptance: {
+      toolResults: [
+        { tool: 'tree', ok: true, outputContains: ['a.ts', 'b.ts', 'deep'], outputExcludes: ['c.ts'] },
+      ],
+    },
+  },
+  {
+    id: 'undo-edit',
+    goal: 'Edit note.txt twice, then undo the last edit with an undo-edit tool so it reads second.',
+    seed: (root) => writeFileSync(`${root}/note.txt`, 'first\n'),
+    steps: () => [
+      callTool('file-edit', { path: 'note.txt', oldString: 'first', newString: 'second' }, 'c1'),
+      callTool('file-edit', { path: 'note.txt', oldString: 'second', newString: 'third' }, 'c2'),
+      callTool('undo-edit', { path: 'note.txt' }, 'c3'),
+      done(),
+    ],
+    acceptance: { artifacts: [{ path: 'note.txt', contains: 'second' }] },
+  },
+];
+
+export const BASELINE_TASKS: readonly TaskCase[] = [...SEED_TASKS, ...ROUND_TWO_TASKS];

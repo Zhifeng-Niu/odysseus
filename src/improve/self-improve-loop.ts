@@ -21,6 +21,8 @@ export interface LoopOptions {
   tasks: readonly TaskCase[];
   /** Gap ids known up front; the first measurement adds whatever else fails. */
   knownGapIds?: readonly string[];
+  /** Gap probe ids known up front, treated the same way. */
+  knownGapProbeIds?: readonly string[];
   trace?: TraceRecorder;
   mission?: string;
   maxIterations?: number;
@@ -48,12 +50,17 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
   const measure = () => measureInRepo(cwd, command);
   const entries: CurveEntry[] = [];
   const gaps = new Set(options.knownGapIds ?? []);
+  const gapProbes = new Set(options.knownGapProbeIds ?? []);
 
   for (let cycle = 0; cycle < options.cycles; cycle += 1) {
     const before = await measure();
+    const probes = before.probeResults ?? [];
     if (cycle === 0) {
       for (const result of before.summary.results) {
         if (!result.passed) gaps.add(result.id);
+      }
+      for (const probe of probes) {
+        if (!probe.passed) gapProbes.add(probe.id);
       }
     }
     const curve = await readCurve(options.curvePath);
@@ -63,6 +70,8 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       knownGapIds: [...gaps],
       lessons: await loadLessons(options.lessonsPath),
       curve,
+      probes,
+      knownGapProbeIds: [...gapProbes],
     });
     const proposal = proposals[0];
     if (proposal === undefined) return { entries, stopped: 'no-proposals' };
