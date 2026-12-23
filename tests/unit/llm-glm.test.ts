@@ -166,6 +166,7 @@ describe('GLMProvider.complete', () => {
 
     await expect(pending).rejects.toBeInstanceOf(LLMError);
     await expect(pending).rejects.toMatchObject({ status: 401 });
+    await expect(pending).rejects.toThrow(/bad key/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

@@ -160,7 +160,7 @@ export class GLMProvider implements LLMProvider {
   private async parseCompletionResponse(response: Response): Promise<LLMCompletion> {
     const text = await response.text();
     if (!response.ok) {
-      throw new LLMError(`GLM API ${response.status}`, response.status, text);
+      throw new LLMError(`GLM API ${response.status}: ${excerpt(text)}`, response.status, text);
     }
 
     let data: OpenAIResponse;
@@ -199,4 +199,10 @@ export class GLMProvider implements LLMProvider {
       ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
     };
   }
+}
+
+const ERROR_EXCERPT_CHARS = 200;
+
+function excerpt(text: string): string {
+  return text.length > ERROR_EXCERPT_CHARS ? `${text.slice(0, ERROR_EXCERPT_CHARS)}…` : text;
 }

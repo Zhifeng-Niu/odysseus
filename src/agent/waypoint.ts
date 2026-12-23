@@ -52,7 +52,9 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
     lessons: options.lessons ?? [],
   });
 
-  const history: ChatMessage[] = [];
+  // The goal stays in the history for every later call: providers reject a
+  // conversation that no longer says what the task was (GLM: error 1214).
+  const history: ChatMessage[] = [{ role: 'user', content: goal }];
   let usage: LLMUsage = { inputTokens: 0, outputTokens: 0 };
   let checkpointSha: string | null = null;
   let iterations = 0;
@@ -91,11 +93,7 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
   while (iterations < maxIterations) {
     let completion;
     try {
-      completion = await provider.complete(iterations === 0 ? goal : '', {
-        systemPrompt,
-        history,
-        tools: specs,
-      });
+      completion = await provider.complete('', { systemPrompt, history, tools: specs });
     } catch (err) {
       return finish('failure', '', err instanceof Error ? err.message : String(err));
     }

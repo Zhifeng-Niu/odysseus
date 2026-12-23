@@ -66,7 +66,9 @@ describe('runWaypoint', () => {
     expect(gitIn(cwd, 'rev-list', '--count', 'HEAD').trim()).toBe('2');
     expect(gitIn(cwd, 'status', '--porcelain').trim()).toBe('?? a.txt');
 
-    expect(provider.prompts).toEqual(['create a.txt', '']);
+    expect(provider.prompts).toEqual(['', '']);
+    expect(provider.options[0]?.history?.[0]).toEqual({ role: 'user', content: 'create a.txt' });
+    expect(provider.options[1]?.history?.[0]).toEqual({ role: 'user', content: 'create a.txt' });
     const events = (await readJsonl(tracePath)) as Array<{ type: string }>;
     expect(events.map((event) => event.type)).toEqual([
       'waypoint-start',
