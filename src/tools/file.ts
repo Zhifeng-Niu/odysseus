@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { truncateForLLM } from '../util/truncate.js';
 import { quarantineExternalContent } from '../util/quarantine.js';
@@ -105,6 +105,41 @@ export class FileWriteTool implements Tool {
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, content, 'utf8');
       return { ok: true, value: `wrote ${content.length} bytes to ${path}` };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  }
+}
+
+export class FileAppendTool implements Tool {
+  readonly name = 'file-append';
+  readonly description =
+    'Append content to the end of a file inside the agent cwd, creating the file (and parent ' +
+    'directories) if it does not exist. Existing content is never modified.';
+  readonly parameters = {
+    type: 'object',
+    properties: {
+      path: { type: 'string', description: 'Path to append to' },
+      content: { type: 'string', description: 'Content to append' },
+    },
+    required: ['path', 'content'],
+  };
+
+  mutates(): boolean {
+    return true;
+  }
+
+  async execute(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+    const rawPath = String(args.path ?? '');
+    if (!rawPath) return { ok: false, error: 'path required' };
+    const resolved = resolveInCtx(rawPath, ctx);
+    if (!resolved.ok) return resolved;
+    const { path } = resolved;
+    const content = String(args.content ?? '');
+    try {
+      await mkdir(dirname(path), { recursive: true });
+      await appendFile(path, content, 'utf8');
+      return { ok: true, value: `appended ${content.length} bytes to ${path}` };
     } catch (err) {
       return { ok: false, error: errorMessage(err) };
     }

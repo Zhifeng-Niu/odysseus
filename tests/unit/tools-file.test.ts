@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FileEditTool, FileReadTool, FileWriteTool } from '../../src/tools/file.js';
+import { FileAppendTool, FileEditTool, FileReadTool, FileWriteTool } from '../../src/tools/file.js';
 import { truncateForLLM } from '../../src/util/truncate.js';
 import type { ToolContext } from '../../src/tools/types.js';
 
@@ -190,5 +190,47 @@ describe('FileEditTool', () => {
 
     expect(ambiguous.ok).toBe(false);
     expect(ambiguous.ok === false && ambiguous.error).toMatch(/ambiguous/);
+  });
+});
+
+describe('FileAppendTool', () => {
+  it('appends a line without touching existing content', async () => {
+    writeFileSync(join(cwd, 'log.txt'), 'line1\n');
+
+    const result = await new FileAppendTool().execute(
+      { path: 'log.txt', content: 'line2\n' },
+      ctx
+    );
+
+    expect(result).toEqual({ ok: true, value: `appended 6 bytes to ${join(cwd, 'log.txt')}` });
+    expect(readFileSync(join(cwd, 'log.txt'), 'utf8')).toBe('line1\nline2\n');
+  });
+
+  it('creates the file and parent directories when missing', async () => {
+    const result = await new FileAppendTool().execute(
+      { path: 'logs/deep/log.txt', content: 'first\n' },
+      ctx
+    );
+
+    expect(result).toEqual({ ok: true, value: `appended 6 bytes to ${join(cwd, 'logs/deep/log.txt')}` });
+    expect(readFileSync(join(cwd, 'logs/deep/log.txt'), 'utf8')).toBe('first\n');
+  });
+
+  it('is a mutating tool', () => {
+    expect(new FileAppendTool().mutates()).toBe(true);
+  });
+
+  it('requires a path', async () => {
+    await expect(new FileAppendTool().execute({ content: 'x' }, ctx)).resolves.toEqual({
+      ok: false,
+      error: 'path required',
+    });
+  });
+
+  it('rejects paths that resolve outside the agent cwd', async () => {
+    const escape = await new FileAppendTool().execute({ path: '../escape.txt', content: 'x' }, ctx);
+
+    expect(escape.ok).toBe(false);
+    expect(escape.ok === false && escape.error).toMatch(/outside|escapes/);
   });
 });
