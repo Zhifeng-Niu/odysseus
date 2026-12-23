@@ -1,0 +1,72 @@
+{
+  "id": "verify-before-done",
+  "direction": "verify-before-done",
+  "goal": "Re-run the regex-edit retry on notes.md and emit DONE only after a git-diff pre-flight of HEAD (the git tool's unified content mode) shows both ISO dates were actually replaced, so a hollow no-progress DONE is caught before it is claimed.",
+  "files": [
+    {
+      "path": "notes.md",
+      "content": "# Sprint notes\n\npublished: 2019-11-03\nupdated: 2019-11-03\n\nscope: auth service token refresh\nowner: core-platform\n"
+    }
+  ],
+  "steps": [
+    {
+      "toolCalls": [
+        {
+          "id": "c1",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"notes.md\",\"oldString\":\"published: 2020-05-01\",\"newString\":\"published: 2020-04-01\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "c2",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"notes.md\",\"oldString\":\"published: 2019-11-03\\nupdated: 2019-11-03\",\"newString\":\"published: 2020-05-01\\nupdated: 2020-09-15\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "c3",
+          "type": "function",
+          "function": {
+            "name": "git",
+            "arguments": "{\"operation\":\"diff\",\"target\":\"HEAD\",\"unified\":true}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": "notes.md",
+        "contains": ["published: 2020-05-01", "updated: 2020-09-15"]
+      }
+    ],
+    "toolResults": [
+      {
+        "tool": "git",
+        "ok": true,
+        "outputContains": [
+          "-published: 2019-11-03",
+          "+published: 2020-05-01",
+          "-updated: 2019-11-03",
+          "+updated: 2020-09-15"
+        ]
+      }
+    ]
+  }
+}
