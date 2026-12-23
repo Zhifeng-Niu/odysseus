@@ -73,13 +73,14 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       probes,
       knownGapProbeIds: [...gapProbes],
     });
-    const proposal = proposals[0];
-    if (proposal === undefined) return { entries, stopped: 'no-proposals' };
-
-    const failedAttempts = curve.filter(
-      (entry) => entry.proposal === proposal.goal && entry.verdict !== 'improved'
-    ).length;
-    if (failedAttempts >= MAX_ATTEMPTS_PER_GOAL) return { entries, stopped: 'stalled' };
+    // A goal that failed MAX_ATTEMPTS_PER_GOAL times is left alone and the
+    // loop moves on to the next proposal; it only stalls when nothing is left.
+    const proposal = proposals.find(
+      (candidate) => failedAttempts(curve, candidate.goal) < MAX_ATTEMPTS_PER_GOAL
+    );
+    if (proposal === undefined) {
+      return { entries, stopped: proposals.length === 0 ? 'no-proposals' : 'stalled' };
+    }
 
     // The cycle's own "before" is this measurement; only "after" re-measures.
     let measureCalls = 0;
@@ -103,4 +104,22 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
   }
 
   return { entries, stopped: 'cycles' };
+}
+
+const RETRY_PREFIX = 'Retry: ';
+const RETRY_SEPARATOR = ' — previous attempt: ';
+
+/** Failed attempts for a goal, counting its lesson-retry forms as the same goal. */
+function failedAttempts(curve: readonly CurveEntry[], goal: string): number {
+  const base = goal.startsWith(RETRY_PREFIX)
+    ? goal.slice(RETRY_PREFIX.length).split(RETRY_SEPARATOR)[0] ?? goal
+    : goal;
+  return curve.filter((entry) => {
+    if (entry.verdict === 'improved') return false;
+    const proposal = entry.proposal;
+    const proposalBase = proposal.startsWith(RETRY_PREFIX)
+      ? proposal.slice(RETRY_PREFIX.length).split(RETRY_SEPARATOR)[0] ?? proposal
+      : proposal;
+    return proposalBase === base;
+  }).length;
 }

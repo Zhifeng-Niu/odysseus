@@ -41,7 +41,7 @@ interface CliArgs {
   maxIterations: number;
 }
 
-const DEFAULT_MAX_ITERATIONS = 60;
+const DEFAULT_MAX_ITERATIONS = 100;
 
 /**
  * Written after watching a live waypoint spend all twenty of its calls

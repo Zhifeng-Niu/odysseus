@@ -34,8 +34,8 @@ export interface WaypointRun {
   checkpointSha: string | null;
 }
 
-/** A real coding waypoint explores, implements, tests and verifies; 20 was too few for GLM. */
-export const DEFAULT_MAX_ITERATIONS = 60;
+/** A real coding waypoint explores, implements, tests and verifies; 60 cut GLM off mid-finish. */
+export const DEFAULT_MAX_ITERATIONS = 100;
 const DEFAULT_MISSION = 'improve the codebase you are working in';
 const CHECKPOINT_LABEL_MAX = 40;
 const DONE_PATTERN = /\bDONE\b/;
@@ -45,6 +45,9 @@ const OUTPUT_LIMIT_NUDGE =
 const DONE_NUDGE =
   'You stopped without the completion signal. If the goal is fully achieved, reply with exactly DONE and nothing else. ' +
   'If you are blocked, describe the blocker and stop.';
+const ITERATION_LIMIT_NUDGE =
+  'You have reached the iteration limit for this waypoint and get one final reply. ' +
+  'If the goal is achieved, reply with exactly DONE and nothing else. Otherwise reply STOP with the blocker.';
 
 const silent: TraceRecorder = { record: () => undefined, flush: async () => undefined };
 
@@ -71,6 +74,7 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
   let checkpointSha: string | null = null;
   let iterations = 0;
   let doneNudged = false;
+  let closingCallUsed = false;
 
   const dispatchGuarded = async (
     name: string,
@@ -103,7 +107,16 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
 
   trace.record({ type: 'waypoint-start', goal });
 
-  while (iterations < maxIterations) {
+  while (true) {
+    if (iterations >= maxIterations) {
+      if (closingCallUsed) {
+        return finish('failure', '', `max iterations (${maxIterations}) reached without DONE`);
+      }
+      // One closing call: a model often has finished and is only running its
+      // last checks when the cap hits. Do not throw verified work away — ask.
+      closingCallUsed = true;
+      history.push({ role: 'user', content: ITERATION_LIMIT_NUDGE });
+    }
     // Both policies are editable (src/agent/budget.ts, src/agent/context.ts);
     // this loop only obeys them.
     const overBudget = budgetExceeded({
@@ -137,6 +150,11 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
     });
 
     const toolCalls = completion.toolCalls ?? [];
+    if (closingCallUsed && (toolCalls.length > 0 || completion.finishReason === 'length')) {
+      // The closing call asked for more work (or was cut off): there is no
+      // budget left to give it.
+      return finish('failure', '', `max iterations (${maxIterations}) reached without DONE`);
+    }
     if (completion.finishReason === 'length') {
       // Cut off by the output limit (a thinking model spends most of it on
       // reasoning). This is not an answer: ask for the rest, in smaller steps.
@@ -148,8 +166,9 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
       const text = completion.content.trim();
       if (DONE_PATTERN.test(text)) return finish('success', text);
       // No DONE: a capable model often writes a summary instead of the bare
-      // signal. Ask once before believing it gave up.
-      if (!doneNudged) {
+      // signal. Ask once before believing it gave up (the closing call is
+      // already that question).
+      if (!doneNudged && !closingCallUsed) {
         doneNudged = true;
         history.push({ role: 'assistant', content: completion.content });
         history.push({ role: 'user', content: DONE_NUDGE });
@@ -175,8 +194,6 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
       });
     }
   }
-
-  return finish('failure', '', `max iterations (${maxIterations}) reached without DONE`);
 }
 
 function parseArgs(raw: string): Record<string, unknown> {
