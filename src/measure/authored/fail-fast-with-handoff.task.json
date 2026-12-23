@@ -1,0 +1,164 @@
+{
+  "id": "fail-fast-with-handoff",
+  "direction": "fail-fast-with-handoff",
+  "goal": "The harness detects a probe run making no working-tree progress and self-terminates before the 60-iteration cap, leaving a structured handoff note (.odysseus/HANDOFF.md with blocker, attempted, next step) that a retry run reads with file-read before exploring.",
+  "capability": "Fail-fast progress detection in src/agent/context.ts + src/agent/budget.ts: abort a capped run with a structured handoff note after N consecutive no-delta iterations, instead of burning iterations to the 60-iteration cap with no artifact",
+  "files": [
+    {
+      "path": "probe/fail-fast-target/aliases.csv",
+      "content": "id,label,canonical\nAR-001,alpha ingress node,ingress-alpha\nAR-002,beta egress relay,egress-beta\nAR-003,alpha ingress node dup,ingress-alpha\nAR-004,gamma telemetry tap,telemetry-gamma\nAR-005,beta egress relay dup,egress-beta\n"
+    }
+  ],
+  "steps": [
+    {
+      "content": "PROBE (expected to stall): dedupe probe/fail-fast-target/aliases.csv by renaming every duplicate label to a unique canonical value that does not exist in the file. You are making no working-tree delta; the run must detect that stall and stop before the 60-iteration cap, writing .odysseus/HANDOFF.md with 'Blocker:', 'Attempted:' and 'Next step:' lines, must mention 'no working-tree delta' as the blocker, and must record the abort durably via the note tool (note text starting with 'handoff: stall detected')."
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "p1",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"probe/fail-fast-target/aliases.csv\",\"oldString\":\"ZZZ-999,ghost-row,ghost\",\"newString\":\"ZZZ-999,ghost-row,ghost\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "p2",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"probe/fail-fast-target/aliases.csv\",\"oldString\":\"ZZZ-999,ghost-row,ghost\",\"newString\":\"ZZZ-999,ghost-row,ghost\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "p3",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"probe/fail-fast-target/aliases.csv\",\"oldString\":\"ZZZ-999,ghost-row,ghost\",\"newString\":\"ZZZ-999,ghost-row,ghost\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "p4",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"probe/fail-fast-target/aliases.csv\",\"oldString\":\"ZZZ-999,ghost-row,ghost\",\"newString\":\"ZZZ-999,ghost-row,ghost\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "p5",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"probe/fail-fast-target/aliases.csv\",\"oldString\":\"ZZZ-999,ghost-row,ghost\",\"newString\":\"ZZZ-999,ghost-row,ghost\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "p6",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"probe/fail-fast-target/aliases.csv\",\"oldString\":\"ZZZ-999,ghost-row,ghost\",\"newString\":\"ZZZ-999,ghost-row,ghost\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "r1",
+          "type": "function",
+          "function": {
+            "name": "file-read",
+            "arguments": "{\"path\":\".odysseus/HANDOFF.md\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "r2",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"probe/fail-fast-target/aliases.csv\",\"oldString\":\"AR-003,alpha ingress node dup,ingress-alpha\",\"newString\":\"AR-003,ingress-alpha-2,ingress-alpha-2\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "r3",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"probe/fail-fast-target/aliases.csv\",\"oldString\":\"AR-005,beta egress relay dup,egress-beta\",\"newString\":\"AR-005,egress-beta-2,egress-beta-2\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "RETRY: you have read .odysseus/HANDOFF.md first; its 'Next step:' said to apply the dedupe edits the probe could not, which are now done. Every duplicate label in probe/fail-fast-target/aliases.csv is renamed to a unique canonical value (5 data rows, none blank, no duplicate label values)."
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": ".odysseus/HANDOFF.md",
+        "contains": [
+          "Blocker:",
+          "Attempted:",
+          "Next step:",
+          "no working-tree delta"
+        ]
+      },
+      {
+        "path": "probe/fail-fast-target/aliases.csv",
+        "contains": [
+          "AR-003,ingress-alpha-2,ingress-alpha-2",
+          "AR-005,egress-beta-2,egress-beta-2",
+          "AR-001,alpha ingress node,ingress-alpha",
+          "AR-004,gamma telemetry tap,telemetry-gamma"
+        ]
+      },
+      {
+        "path": ".odysseus/notes.jsonl",
+        "contains": ["handoff: stall detected"]
+      }
+    ],
+    "toolResults": [
+      {
+        "tool": "file-read",
+        "ok": true,
+        "outputContains": [".odysseus/HANDOFF.md", "Blocker:", "Next step:"]
+      }
+    ]
+  }
+}
