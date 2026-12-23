@@ -145,7 +145,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
 
     if (nothingToWorkOn || lastFailed || (cycle > 0 && cycle % reflectEvery === 0)) {
       const dream = await reflect(options.provider, {
-        experience: summarizeExperience(events, curve),
+        experience: summarizeExperience(events, curve, { recent: 20 }),
         selfModel,
         lessons,
         ...(options.identityContract !== undefined ? { identityContract: options.identityContract } : {}),
