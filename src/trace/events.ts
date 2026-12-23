@@ -1,0 +1,19 @@
+import type { LLMUsage } from '../llm/provider.js';
+
+export type WaypointOutcome = 'success' | 'failure' | 'abandoned';
+
+/** What a waypoint runner emits as it works; the trace is the retrospective record. */
+export type TraceEventInput =
+  | { type: 'waypoint-start'; goal: string }
+  | { type: 'assistant'; content: string; toolCalls: number; usage: LLMUsage }
+  | { type: 'tool-call'; tool: string; args: string }
+  | { type: 'tool-result'; tool: string; ok: boolean; summary: string }
+  | { type: 'verify'; layer: string; verdict: 'pass' | 'fail'; detail: string }
+  | {
+      type: 'waypoint-end';
+      outcome: WaypointOutcome;
+      iterations: number;
+      reason?: string;
+    };
+
+export type TraceEvent = TraceEventInput & { ts: string };
