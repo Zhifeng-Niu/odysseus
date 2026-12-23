@@ -21,6 +21,7 @@ describe('protected core', () => {
       'src/measure/task-suite.ts',
       'src/measure/probes.ts',
       'CLAUDE.md',
+      'identity/contract.md',
     ]) {
       expect(CONTROL_PLANE_PATHS, path).toContain(path);
     }

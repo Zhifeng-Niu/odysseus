@@ -168,3 +168,37 @@ describe('runSelfImprovementCycle', () => {
     expect(revert).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('runSelfImprovementCycle keep gate', () => {
+  it('commits an improvement only after the keep gate agrees', async () => {
+    const calls: Calls = [];
+    const base = makeDeps(calls, {});
+    const deps: SelfImproveDeps = {
+      ...base,
+      beforeKeep: async () => {
+        calls.push('gate');
+        return { ok: true };
+      },
+    };
+
+    const result = await runSelfImprovementCycle('g', deps);
+
+    expect(result.verdict).toBe('improved');
+    expect(calls).toEqual(['measure', 'waypoint:g', 'changed', 'measure', 'gate', 'commit:rsi: g']);
+  });
+
+  it('reverts an improving cycle when the keep gate refuses, and says why', async () => {
+    const calls: Calls = [];
+    const deps: SelfImproveDeps = {
+      ...makeDeps(calls, {}),
+      beforeKeep: async () => ({ ok: false, error: 'authored task was modified during implementation' }),
+    };
+
+    const result = await runSelfImprovementCycle('g', deps);
+
+    expect(result.verdict).toBe('failure');
+    expect(result.failReason).toMatch(/keep gate: authored task was modified/);
+    expect(calls).not.toContain('commit:rsi: g');
+    expect(calls).toContain('revert');
+  });
+});

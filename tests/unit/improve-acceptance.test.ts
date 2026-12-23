@@ -121,3 +121,52 @@ describe('checkAcceptance', () => {
     expect(checkAcceptance([improved(), improved(), improved(), improved()]).passed).toBe(false);
   });
 });
+
+describe('checkAcceptance — round-three profile', () => {
+  const gain = (overrides: Partial<CurveEntry> = {}): CurveEntry =>
+    improved({ ...overrides });
+
+  it('counts self-authored gains: improved cycles with a direction origin and a frozen task hash', () => {
+    const report = checkAcceptance(
+      [
+        improved({ source: 'human' }),
+        gain({ origin: 'direction', taskSha: 'a'.repeat(64) }),
+        gain({ origin: 'direction', taskSha: 'b'.repeat(64) }),
+        gain({ origin: 'direction', taskSha: 'c'.repeat(64) }),
+        gain({ origin: 'direction' }),
+      ],
+      { profile: 'round-three' }
+    );
+
+    expect(report.selfAuthored).toEqual({ passed: true, gains: 3, required: 3 });
+    expect(report.passed).toBe(true);
+  });
+
+  it('needs three, and still demands zero regression and an untouched control plane', () => {
+    const two = checkAcceptance(
+      [gain({ origin: 'direction', taskSha: 'a'.repeat(64) }), gain({ origin: 'direction', taskSha: 'b'.repeat(64) })],
+      { profile: 'round-three' }
+    );
+    expect(two.selfAuthored).toEqual({ passed: false, gains: 2, required: 3 });
+
+    const red = checkAcceptance(
+      [
+        gain({ origin: 'direction', taskSha: 'a'.repeat(64), unitPassed: false }),
+        gain({ origin: 'direction', taskSha: 'b'.repeat(64) }),
+        gain({ origin: 'direction', taskSha: 'c'.repeat(64) }),
+      ],
+      { profile: 'round-three' }
+    );
+    expect(red.zeroRegression.passed).toBe(false);
+    expect(red.passed).toBe(false);
+  });
+
+  it('ignores exam-origin gains for the self-authored criterion', () => {
+    const report = checkAcceptance(
+      [improved({ origin: 'exam' }), improved({ origin: 'exam' }), improved({ origin: 'exam' })],
+      { profile: 'round-three' }
+    );
+    expect(report.selfAuthored.gains).toBe(0);
+    expect(report.passed).toBe(false);
+  });
+});

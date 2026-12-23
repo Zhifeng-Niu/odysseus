@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runSelfImprovementLoop } from '../../src/improve/self-improve-loop.js';
-import { MeasureError, measureInRepo } from '../../src/measure/measure-in-repo.js';
+import { MeasureError, measureInRepo, runTaskInRepo } from '../../src/measure/measure-in-repo.js';
+import { measureFull } from '../../src/measure/fitness-script.js';
 import { loadLessons } from '../../src/propose/lessons.js';
 import { ScriptedProvider, callTool, reply } from '../../src/llm/scripted.js';
 import { createDefaultRegistry } from '../../src/tools/default-registry.js';
@@ -165,5 +166,24 @@ describe('runSelfImprovementLoop', () => {
     expect(stalled.stopped).toBe('stalled');
     expect(stalled.entries).toHaveLength(9);
     expect(new Set(stalled.entries.map((entry) => entry.proposal)).size).toBe(3);
+  }, 120_000);
+});
+
+describe('measureFull and runTaskInRepo on the real harness', () => {
+  it('measures this repo with the human/authored split and lists authored ids', async () => {
+    const measurement = await measureFull(process.cwd());
+
+    expect(measurement.humanSuccessRate).toBeCloseTo(16 / 17, 5);
+    expect(measurement.authoredIds).toEqual([]);
+    expect(measurement.authoredSucceeded).toBe(0);
+    expect(measurement.probeResults?.map((probe) => probe.id)).toContain('history-compaction');
+  }, 120_000);
+
+  it('runs one task by id in this repo through the fitness command', async () => {
+    const result = await runTaskInRepo(process.cwd(), 'hello-file');
+
+    expect(result).toMatchObject({ id: 'hello-file', passed: true });
+    const missing = await runTaskInRepo(process.cwd(), 'undo-edit');
+    expect(missing.passed).toBe(false);
   }, 120_000);
 });

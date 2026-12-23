@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DirtyTreeError, NotAGitRepoError, runCycles } from '../../src/improve/run-cycles.js';
 import { readCurve, curveSummary } from '../../src/improve/rsi-curve.js';
 import { ScriptedProvider, callTool, reply } from '../../src/llm/scripted.js';
@@ -191,3 +191,29 @@ function git(cwd: string, ...args: string[]): string {
 function mkdirSafe(cwd: string, relative: string): void {
   mkdirSync(join(cwd, relative), { recursive: true });
 }
+
+describe('runCycles direction plumbing', () => {
+  it('records origin and taskSha on the curve entry and consults the keep gate before keeping', async () => {
+    const cwd = makeGitRepo();
+    dirs.push(cwd);
+    const curvePath = join(temp(), 'rsi-curve.jsonl');
+    const provider = new ScriptedProvider([callTool('file-write', { path: 'a.txt', content: 'a' }), reply('DONE')]);
+    const gate = vi.fn(async () => ({ ok: true as const }));
+
+    const entries = await runCycles({
+      cwd,
+      goals: ['make repo-map pass'],
+      provider,
+      registry: createDefaultRegistry(),
+      curvePath,
+      ...scoresIn([5, 6]),
+      origin: 'direction',
+      taskSha: 'abc123',
+      beforeKeep: gate,
+    });
+
+    expect(gate).toHaveBeenCalledTimes(1);
+    expect(entries[0]).toMatchObject({ origin: 'direction', taskSha: 'abc123', verdict: 'improved' });
+    expect((await readCurve(curvePath))[0]).toMatchObject({ origin: 'direction', taskSha: 'abc123' });
+  });
+});
