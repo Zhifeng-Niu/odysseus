@@ -3,11 +3,11 @@ import {
   formatExperienceForPrompt,
   summarizeExperience,
 } from '../../src/propose/experience.js';
-import type { TraceEvent } from '../../src/trace/events.js';
+import type { TraceEvent, TraceEventInput } from '../../src/trace/events.js';
 import type { CurveEntry } from '../../src/improve/rsi-curve.js';
 
 let clock = 0;
-const ev = (event: Omit<TraceEvent, 'ts'>): TraceEvent => ({ ts: `t${(clock += 1)}`, ...event });
+const ev = (event: TraceEventInput): TraceEvent => ({ ts: `t${(clock += 1)}`, ...event });
 
 const read = (tool: string, args = '{}') => ev({ type: 'tool-call', tool, args });
 const write = (path: string) => ev({ type: 'tool-call', tool: 'file-write', args: JSON.stringify({ path }) });
@@ -42,7 +42,7 @@ describe('summarizeExperience', () => {
       goal: 'add grep',
       outcome: 'success',
       iterations: 6,
-      toolCalls: 7,
+      toolCalls: 6,
       filesTouched: 2,
       explorationCalls: 3,
       tokens: { input: 600, output: 60 },
@@ -60,7 +60,7 @@ describe('summarizeExperience', () => {
     expect(summary.recentSuccessRate).toBeCloseTo(1 / 3, 5);
     expect(summary.topFailureClasses).toEqual([{ reason: 'max iterations', count: 2 }]);
     expect(summary.avgIterations).toBeCloseTo(3, 5);
-    expect(summary.avgExplorationCalls).toBeCloseTo(7 / 3, 5);
+    expect(summary.avgExplorationCalls).toBeCloseTo(2, 5);
     expect(summary.toolHistogram['file-read']).toBe(3);
   });
 
@@ -117,7 +117,7 @@ describe('summarizeExperience', () => {
     expect(text).toContain('waypoints: 3');
     expect(text).toContain('success rate: 0.33');
     expect(text).toContain('max iterations');
-    expect(text).toContain('exploration calls before first write: avg 2.3');
-    expect(text).toContain('add grep: success, 6 iterations, 7 tool calls, 3 exploration, 2 files');
+    expect(text).toContain('exploration calls before first write: avg 2.0');
+    expect(text).toContain('add grep: success, 6 iterations, 6 tool calls, 3 exploration, 2 files');
   });
 });
