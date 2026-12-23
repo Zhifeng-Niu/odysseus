@@ -72,7 +72,13 @@ async function main(): Promise<void> {
 
   loadDotenv(resolve(process.cwd(), '.env'));
   const cfg = loadConfig();
-  const provider = new GLMProvider({ apiKey: cfg.apiKey, model: cfg.model, baseUrl: cfg.baseUrl });
+  const provider = new GLMProvider({
+    apiKey: cfg.apiKey,
+    model: cfg.model,
+    baseUrl: cfg.baseUrl,
+    requestTimeoutMs: 180_000,
+    maxTokensDefault: 8192,
+  });
   const trace = args.tracePath ? createTraceRecorder(args.tracePath) : undefined;
   const registry = createDefaultRegistry();
   const mission = 'improve the codebase you are working in; follow its test conventions';
