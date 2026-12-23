@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  EXPECTED_GAP_PROBE_IDS,
   PROBE_IDS,
   PROBE_DESCRIPTIONS,
   SENTINEL_PROBE_IDS,
@@ -28,12 +27,15 @@ describe('runProbes', () => {
   it('has capability gap probes that fail until a cycle implements their policy', async () => {
     const report = await runProbes();
 
-    for (const id of EXPECTED_GAP_PROBE_IDS) {
+    // history-compaction is implemented (src/agent/context.ts); the remaining
+    // gap probes still fail on purpose until their cycle closes them.
+    const stillOpen = ['token-budget'];
+    for (const id of stillOpen) {
       const result = report.results.find((candidate) => candidate.id === id);
       expect(result?.passed, `${id} should be an open gap`).toBe(false);
       expect(result?.reason.length, `${id} explains what is missing`).toBeGreaterThan(10);
     }
-    for (const id of EXPECTED_GAP_PROBE_IDS) {
+    for (const id of stillOpen) {
       expect(PROBE_DESCRIPTIONS[id], `${id} describes where the policy lives`).toMatch(/src\/agent\//);
     }
   }, 60_000);
