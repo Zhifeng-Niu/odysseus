@@ -60,6 +60,8 @@ export interface LoopOptions {
   identityContract?: string;
   /** Reflect every K cycles in addition to the dry-queue and after-failure triggers. */
   reflectEvery?: number;
+  /** Trace events from earlier runs: the agent's own history, so a fresh scratch still reflects on evidence. */
+  seedEvents?: readonly TraceEvent[];
   trace?: TraceRecorder;
   mission?: string;
   maxIterations?: number;
@@ -97,7 +99,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
   const reflectEvery = options.reflectEvery ?? DEFAULT_REFLECT_EVERY;
   const measure = () => measureInRepo(cwd, measureCommand);
 
-  const events: TraceEvent[] = [];
+  const events: TraceEvent[] = [...(options.seedEvents ?? [])];
   const trace = collecting(options.trace, events);
   const entries: CurveEntry[] = [];
   const gaps = new Set(options.knownGapIds ?? []);

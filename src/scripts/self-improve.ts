@@ -24,6 +24,8 @@ import { GLMProvider } from '../llm/glm.js';
 import { createDefaultRegistry } from '../tools/default-registry.js';
 import { createTraceRecorder } from '../trace/recorder.js';
 import { curveSummary, readCurve, type CurveEntry } from '../improve/rsi-curve.js';
+import { readJsonl } from '../trace/jsonl.js';
+import type { TraceEvent } from '../trace/events.js';
 import { runCycles } from '../improve/run-cycles.js';
 import { runSelfImprovementLoop } from '../improve/self-improve-loop.js';
 import { measureInRepo } from '../measure/measure-in-repo.js';
@@ -40,6 +42,8 @@ interface CliArgs {
   curvePath: string;
   tracePath: string | undefined;
   maxIterations: number;
+  /** Trace files from earlier runs (repeatable): the agent's own history. */
+  experience: string[];
 }
 
 const DEFAULT_MAX_ITERATIONS = 100;
@@ -63,6 +67,7 @@ function parseArgs(argv: readonly string[]): CliArgs {
   let curvePath = resolve(process.cwd(), DEFAULT_CURVE);
   let tracePath: string | undefined = resolve(process.cwd(), DEFAULT_TRACE);
   let maxIterations = DEFAULT_MAX_ITERATIONS;
+  const experience: string[] = [];
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] ?? '';
     const next = argv[i + 1];
@@ -71,11 +76,20 @@ function parseArgs(argv: readonly string[]): CliArgs {
     else if (arg === '--cwd' && next !== undefined) cwd = resolve(next);
     else if (arg === '--curve' && next !== undefined) curvePath = resolve(next);
     else if (arg === '--max-iterations' && next !== undefined) maxIterations = Number(next);
+    else if (arg === '--experience' && next !== undefined) experience.push(resolve(next));
     else if (arg === '--no-trace') tracePath = undefined;
     else if (arg === '--trace' && next !== undefined) tracePath = resolve(next);
     i += arg.startsWith('--') && next !== undefined && arg !== '--no-trace' ? 1 : 0;
   }
-  return { goals, loop, cwd, curvePath, tracePath, maxIterations };
+  return { goals, loop, cwd, curvePath, tracePath, maxIterations, experience };
+}
+
+async function loadTrace(path: string): Promise<TraceEvent[]> {
+  const lines = await readJsonl(path);
+  return lines.filter(
+    (line): line is TraceEvent =>
+      typeof line === 'object' && line !== null && typeof (line as { type?: unknown }).type === 'string'
+  );
 }
 
 function readIdentityContract(cwd: string): string | undefined {
@@ -89,7 +103,7 @@ function readIdentityContract(cwd: string): string | undefined {
 function usage(): never {
   console.error(
     'Usage: self-improve [--goal "<proposal>" ...] [--loop N] [--cwd <repo>] [--curve <path>] ' +
-      '[--max-iterations N] [--trace <path> | --no-trace]'
+      '[--max-iterations N] [--experience <trace.jsonl>]... [--trace <path> | --no-trace]'
   );
   process.exit(1);
 }
@@ -111,6 +125,7 @@ async function main(): Promise<void> {
   const registry = createDefaultRegistry();
   const mission = MISSION;
   const identityContract = readIdentityContract(args.cwd);
+  const seedEvents = (await Promise.all(args.experience.map(loadTrace))).flat();
 
   let entries: readonly CurveEntry[];
   if (args.goals.length > 0) {
@@ -146,6 +161,7 @@ async function main(): Promise<void> {
       selfModelPath: resolve(args.curvePath, '..', 'self-model.md'),
       ledgerPath: resolve(args.curvePath, '..', 'authored-ledger.jsonl'),
       ...(identityContract ? { identityContract } : {}),
+      ...(seedEvents.length > 0 ? { seedEvents } : {}),
     });
     entries = result.entries;
     console.log(`loop stopped: ${result.stopped}`);

@@ -22,6 +22,8 @@ export interface CandidateDirection {
 export interface DreamResult {
   directions: readonly CandidateDirection[];
   weaknesses: readonly string[];
+  /** Weaknesses in the self-model that this reflection's evidence disproved. */
+  resolvedWeaknesses: readonly string[];
   uncertainties: readonly string[];
 }
 
@@ -47,11 +49,12 @@ Every direction must:
 - respect the identity contract, if one is given.
 
 Prefer directions grounded in observed cost, repetition or failure: expensive exploration, repeated mistakes, capabilities you lacked. Do not propose abstract self-improvement. At most ${MAX_DIRECTIONS} directions. If you have nothing grounded to propose, return empty lists.
+The self-model may list weaknesses that newer evidence disproves: name those in resolvedWeaknesses so they are retired.
 
 Respond with JSON only, in this shape:
-{"directions":[{"id":"kebab-case-id","aspiration":"what you could do","rationale":"why it matters","evidence":"where you saw it","expectedDimension":"iterations|tokens|success rate|other","taskHint":"one sentence: the task that fails now"}],"weaknesses":["observed weakness"],"uncertainties":["open question"]}`;
+{"directions":[{"id":"kebab-case-id","aspiration":"what you could do","rationale":"why it matters","evidence":"where you saw it","expectedDimension":"iterations|tokens|success rate|other","taskHint":"one sentence: the task that fails now"}],"weaknesses":["observed weakness"],"resolvedWeaknesses":["a listed weakness this evidence disproves"],"uncertainties":["open question"]}`;
 
-const EMPTY_DREAM: DreamResult = { directions: [], weaknesses: [], uncertainties: [] };
+const EMPTY_DREAM: DreamResult = { directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [] };
 
 export function buildDreamPrompt(input: DreamInput): { systemPrompt: string; userPrompt: string } {
   const sections: string[] = [];
@@ -92,6 +95,7 @@ export function parseDream(
   return {
     directions: kept,
     weaknesses: stringList(json.weaknesses),
+    resolvedWeaknesses: stringList(json.resolvedWeaknesses),
     uncertainties: stringList(json.uncertainties),
   };
 }
@@ -111,7 +115,7 @@ export async function reflect(provider: LLMProvider, input: DreamInput): Promise
 }
 
 export function applyDream(model: SelfModel, dream: DreamResult): SelfModel {
-  let next = model;
+  let next: SelfModel = { ...model, weaknesses: model.weaknesses.filter((w) => !dream.resolvedWeaknesses.includes(w)) };
   for (const weakness of dream.weaknesses) next = addWeakness(next, weakness);
   for (const uncertainty of dream.uncertainties) next = addUncertainty(next, uncertainty);
   for (const candidate of dream.directions) {
