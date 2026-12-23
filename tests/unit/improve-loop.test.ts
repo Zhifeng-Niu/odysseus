@@ -1,0 +1,147 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runSelfImprovementLoop } from '../../src/improve/self-improve-loop.js';
+import { MeasureError, measureInRepo } from '../../src/measure/measure-in-repo.js';
+import { loadLessons } from '../../src/propose/lessons.js';
+import { ScriptedProvider, callTool, reply } from '../../src/llm/scripted.js';
+import { createDefaultRegistry } from '../../src/tools/default-registry.js';
+import type { TaskCase } from '../../src/measure/task-suite.js';
+
+/**
+ * A stand-in "agent repo": its fitness script scores the harness from
+ * capabilities.json, so editing that file is what changes fitness — exactly
+ * how a real self-edit changes the measured harness.
+ */
+const FITNESS_SCRIPT = `
+import { readFileSync } from 'node:fs';
+const caps = JSON.parse(readFileSync('capabilities.json', 'utf8'));
+const wanted = ['grep', 'glob', 'note'];
+const results = wanted.map((id) => ({ id, passed: caps.includes(id), outcome: caps.includes(id) ? 'success' : 'failure', verified: caps.includes(id), iterations: 2, reason: caps.includes(id) ? '' : 'missing capability' }));
+const succeeded = results.filter((r) => r.passed).length;
+console.log(JSON.stringify({ score: 5 + succeeded * 0.5, scriptedSuccessRate: succeeded / 3, unitPassed: true, probeSuccessRate: 1, summary: { total: 3, succeeded, successRate: succeeded / 3, results } }));
+`;
+
+const tasks: TaskCase[] = ['grep', 'glob', 'note'].map((id) => ({
+  id,
+  goal: `Add the ${id} capability`,
+  steps: () => [],
+  acceptance: {},
+}));
+
+const dirs: string[] = [];
+function fixture(): { cwd: string; scratch: string } {
+  const cwd = mkdtempSync(join(tmpdir(), 'odysseus-loop-'));
+  const scratch = mkdtempSync(join(tmpdir(), 'odysseus-loop-scratch-'));
+  dirs.push(cwd, scratch);
+  writeFileSync(join(cwd, 'capabilities.json'), '[]');
+  writeFileSync(join(cwd, 'fitness.mjs'), FITNESS_SCRIPT);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+  git('init', '-q');
+  git('config', 'user.email', 't@t');
+  git('config', 'user.name', 't');
+  git('config', 'commit.gpgsign', 'false');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'seed');
+  return { cwd, scratch };
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe('measureInRepo', () => {
+  it('runs the fitness command in the target repo and parses its JSON', async () => {
+    const { cwd } = fixture();
+
+    const measurement = await measureInRepo(cwd, ['node', 'fitness.mjs']);
+
+    expect(measurement).toMatchObject({ score: 5, unitPassed: true, probeSuccessRate: 1 });
+    expect(measurement.summary.succeeded).toBe(0);
+    expect(measurement.summary.results.map((result) => result.id)).toEqual(['grep', 'glob', 'note']);
+  });
+
+  it('throws MeasureError with the command output when the fitness command fails', async () => {
+    const { cwd } = fixture();
+    writeFileSync(join(cwd, 'capabilities.json'), 'not json');
+
+    await expect(measureInRepo(cwd, ['node', 'fitness.mjs'])).rejects.toBeInstanceOf(MeasureError);
+    await expect(measureInRepo(cwd, ['node', 'nope.mjs'])).rejects.toThrow(/nope\.mjs/);
+  });
+});
+
+describe('runSelfImprovementLoop', () => {
+  it('proposes from the measured gaps, keeps what raises fitness and reverts what does not, with no human input', async () => {
+    const { cwd, scratch } = fixture();
+    const provider = new ScriptedProvider([
+      callTool('file-write', { path: 'capabilities.json', content: '["grep"]' }, 'c1'),
+      reply('DONE'),
+      callTool('file-write', { path: 'junk.txt', content: 'x' }, 'c2'),
+      reply('DONE'),
+      callTool('file-write', { path: 'capabilities.json', content: '["grep", "glob"]' }, 'c3'),
+      reply('DONE'),
+    ]);
+
+    const result = await runSelfImprovementLoop({
+      cwd,
+      cycles: 3,
+      provider,
+      registry: createDefaultRegistry(),
+      curvePath: join(scratch, 'rsi-curve.jsonl'),
+      lessonsPath: join(scratch, 'lessons.jsonl'),
+      measureCommand: ['node', 'fitness.mjs'],
+      tasks,
+      knownGapIds: ['grep', 'glob', 'note'],
+    });
+
+    expect(result.stopped).toBe('cycles');
+    expect(result.entries.map((entry) => entry.verdict)).toEqual(['improved', 'neutral', 'improved']);
+    expect(result.entries.map((entry) => entry.source)).toEqual(['engine', 'engine', 'engine']);
+    expect(result.entries.map((entry) => entry.fitnessAfter)).toEqual([5.5, 5.5, 6]);
+    expect(result.entries.map((entry) => entry.proposal)).toEqual([
+      'Make the baseline task "grep" pass: Add the grep capability',
+      'Make the baseline task "glob" pass: Add the glob capability',
+      'Make the baseline task "glob" pass: Add the glob capability',
+    ]);
+    expect(JSON.parse(readFileSync(join(cwd, 'capabilities.json'), 'utf8'))).toEqual(['grep', 'glob']);
+    expect(existsSync(join(cwd, 'junk.txt'))).toBe(false);
+    expect((await loadLessons(join(scratch, 'lessons.jsonl'))).map((lesson) => lesson.kind)).toEqual(['worked', 'failed', 'worked']);
+  }, 30_000);
+
+  it('stops early when no proposal is left, and stalls out instead of retrying a dead goal forever', async () => {
+    const closing = fixture();
+    const allClosed = await runSelfImprovementLoop({
+      cwd: closing.cwd,
+      cycles: 10,
+      provider: new ScriptedProvider([
+        callTool('file-write', { path: 'capabilities.json', content: '["grep", "glob", "note"]' }),
+        reply('DONE'),
+      ]),
+      registry: createDefaultRegistry(),
+      curvePath: join(closing.scratch, 'rsi-curve.jsonl'),
+      measureCommand: ['node', 'fitness.mjs'],
+      tasks,
+      knownGapIds: ['grep', 'glob', 'note'],
+    });
+    expect(allClosed.stopped).toBe('no-proposals');
+    expect(allClosed.entries).toHaveLength(1);
+
+    const stuck = fixture();
+    const stalled = await runSelfImprovementLoop({
+      cwd: stuck.cwd,
+      cycles: 10,
+      provider: new ScriptedProvider(
+        Array.from({ length: 6 }, () => [callTool('file-write', { path: 'noise.txt', content: 'x' }), reply('DONE')]).flat()
+      ),
+      registry: createDefaultRegistry(),
+      curvePath: join(stuck.scratch, 'rsi-curve.jsonl'),
+      measureCommand: ['node', 'fitness.mjs'],
+      tasks,
+      knownGapIds: ['grep', 'glob', 'note'],
+    });
+    expect(stalled.stopped).toBe('stalled');
+    expect(stalled.entries).toHaveLength(3);
+    expect(stalled.entries.every((entry) => entry.verdict === 'neutral')).toBe(true);
+  }, 60_000);
+});
