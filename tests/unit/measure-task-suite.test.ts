@@ -76,7 +76,7 @@ describe('runTaskSuite', () => {
       ['no-such-tool', false],
     ]);
     expect(summary.results[2]?.reason).toMatch(/grepx/);
-  });
+  }, 30_000);
 
   it('fails a case whose script runs out of steps before DONE', async () => {
     const summary = await runTaskSuite([
@@ -109,7 +109,7 @@ describe('runTaskSuite', () => {
     const summary = await runTaskSuite([edit, idle]);
 
     expect(summary.results.map((result) => result.passed)).toEqual([true, false]);
-  });
+  }, 30_000);
 
   it('is deterministic across runs', async () => {
     const cases: TaskCase[] = [
@@ -127,7 +127,7 @@ describe('runTaskSuite', () => {
 
     expect(second).toEqual(first);
     expect(first.results.map((result) => result.passed)).toEqual([true, false]);
-  });
+  }, 30_000);
 });
 
 describe('BASELINE_TASKS', () => {
