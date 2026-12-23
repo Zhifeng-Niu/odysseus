@@ -82,11 +82,11 @@ describe('rsi-curve', () => {
 });
 
 describe('guardControlPlane', () => {
-  it('blocks a diff that touches a protected path', () => {
-    const result = guardControlPlane(['src/measure/fitness.ts', 'src/agent/waypoint.ts']);
+  it('blocks a diff that touches a protected path and names every violation', () => {
+    const result = guardControlPlane(['src/tools/file.ts', 'src/agent/waypoint.ts', 'src/measure/fitness.ts']);
 
     expect(result.blocked).toBe(true);
-    expect(result.violations).toEqual(['src/agent/waypoint.ts']);
+    expect(result.violations).toEqual(['src/agent/waypoint.ts', 'src/measure/fitness.ts']);
   });
 
   it('protects the guard itself and build variants of protected files', () => {
@@ -94,8 +94,8 @@ describe('guardControlPlane', () => {
     expect(guardControlPlane(['src/agent/waypoint.js.map']).violations).toEqual(['src/agent/waypoint.js.map']);
   });
 
-  it('lets every other change through', () => {
-    const result = guardControlPlane(['src/measure/fitness.ts', 'src/improve/verify.ts', 'README.md']);
+  it('lets every capability change through', () => {
+    const result = guardControlPlane(['src/tools/grep.ts', 'src/propose/lessons.ts', 'README.md']);
 
     expect(result).toEqual({ blocked: false, violations: [] });
   });

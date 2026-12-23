@@ -169,11 +169,11 @@ describe('runCycles', () => {
       registry: createDefaultRegistry(),
       curvePath,
       lessonsPath: '/dev/null/lessons.jsonl',
-      measure: async () => 5,
+      ...scoresIn([5, 6]),
     });
 
     expect(entries[0]?.verdict).toBe('failure');
-    expect(entries[0]?.failReason).toMatch(/lesson/);
+    expect(entries[0]?.failReason).toMatch(/lesson could not be recorded/);
     expect(existsSync(join(cwd, 'a.txt'))).toBe(false);
     expect(gitHead(cwd)).toBe(headBefore);
     expect((await readCurve(curvePath))[0]?.verdict).toBe('failure');

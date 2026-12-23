@@ -132,9 +132,26 @@ async function runOneCycle(goal: string, options: RunCyclesOptions): Promise<Cur
     provider: options.provider.getModel(),
     source: options.source ?? 'human',
   };
-  await appendCurveEntry(options.curvePath, entry);
-  if (options.lessonsPath) await recordLesson(options.lessonsPath, lessonFromCycle(entry));
-  return entry;
+  const recorded: CurveEntry = { ...entry };
+  if (entry.verdict === 'improved' && options.lessonsPath) {
+    // Lessons contract: a kept improvement that cannot be learned from is
+    // not complete. Revert it rather than keep an unrecorded gain.
+    try {
+      await recordLesson(options.lessonsPath, lessonFromCycle(entry));
+    } catch (err) {
+      await rollbackTo({ cwd, sha: preSha, allowedShas: [preSha] });
+      const reason = `improvement reverted: its lesson could not be recorded (${err instanceof Error ? err.message : String(err)})`;
+      recorded.verdict = 'failure';
+      recorded.failReason = reason;
+      delete recorded.commit;
+      delete recorded.delta;
+    }
+  }
+  if (recorded.verdict !== 'improved' && options.lessonsPath) {
+    await recordLesson(options.lessonsPath, lessonFromCycle(recorded)).catch(() => undefined);
+  }
+  await appendCurveEntry(options.curvePath, recorded);
+  return recorded;
 }
 
 async function assertCleanRepo(cwd: string): Promise<void> {

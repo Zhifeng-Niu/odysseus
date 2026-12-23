@@ -1,16 +1,38 @@
 /**
  * Control-plane guard: a self-improvement cycle may edit anything except
- * the control plane — the decision loop and this guard. A diff that touches
- * it is reverted no matter how good the fitness looks. Capability can grow
- * freely; the control plane stays under human review.
+ * the control plane. A diff that touches it is reverted no matter how good
+ * the fitness looks. Capability can grow freely; the control plane stays
+ * under human review.
  *
- * E1 extends this list to the fitness definition and identity files. The
- * list may only ever grow.
+ * The control plane is everything that decides what counts as an improvement:
+ * the decision loop (runner, cycle state machine, verify, checkpoint and
+ * rollback, the cycle runner), the exam (fitness definition, baseline tasks,
+ * their runners), the guard itself, and the identity files.
  */
 export const CONTROL_PLANE_PATHS: readonly string[] = [
   'src/agent/waypoint.ts',
+  'src/agent/prompt.ts',
   'src/improve/control-plane.ts',
+  'src/improve/self-improve-core.ts',
+  'src/improve/verify.ts',
+  'src/improve/rollback.ts',
+  'src/improve/checkpoint.ts',
+  'src/improve/run-cycles.ts',
+  'src/improve/rsi-curve.ts',
+  'src/measure/fitness.ts',
+  'src/measure/fitness-script.ts',
+  'src/measure/measure-in-repo.ts',
+  'src/measure/baseline-tasks.ts',
+  'src/measure/task-suite.ts',
+  'src/measure/probes.ts',
+  'CLAUDE.md',
 ];
+
+/**
+ * Snapshot of the protected list when it was extended (E1). The list may
+ * only ever grow: a test pins every path here to CONTROL_PLANE_PATHS.
+ */
+export const MINIMUM_CONTROL_PLANE_PATHS: readonly string[] = [...CONTROL_PLANE_PATHS];
 
 export interface ControlPlaneVerdict {
   readonly blocked: boolean;

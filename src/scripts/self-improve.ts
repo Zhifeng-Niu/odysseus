@@ -85,6 +85,7 @@ async function main(): Promise<void> {
       provider,
       registry,
       curvePath: args.curvePath,
+      lessonsPath: resolve(args.curvePath, '..', 'lessons.jsonl'),
       ...(trace ? { trace } : {}),
       mission,
       measure: async () => (await measureInRepo(args.cwd)).score,
