@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runWaypoint } from '../../src/agent/waypoint.js';
@@ -47,7 +48,9 @@ describe('runWaypoint', () => {
       callTool('file-write', { path: 'a.txt', content: 'hi' }, 'c1'),
       reply('All set. DONE'),
     ]);
-    const tracePath = join(cwd, 'trace', 'events.jsonl');
+    const traceDir = mkdtempSync(join(tmpdir(), 'odysseus-trace-'));
+    dirs.push(traceDir);
+    const tracePath = join(traceDir, 'events.jsonl');
     const trace = createTraceRecorder(tracePath);
 
     const run = await runWaypoint({ cwd, goal: 'create a.txt', provider, registry: registry(), trace });
@@ -61,14 +64,15 @@ describe('runWaypoint', () => {
     expect(run.checkpointSha).not.toBeNull();
     expect(gitIn(cwd, 'log', '--pretty=%s')).toContain('checkpoint/');
     expect(gitIn(cwd, 'rev-list', '--count', 'HEAD').trim()).toBe('2');
+    expect(gitIn(cwd, 'status', '--porcelain').trim()).toBe('?? a.txt');
 
     expect(provider.prompts).toEqual(['create a.txt', '']);
     const events = (await readJsonl(tracePath)) as Array<{ type: string }>;
     expect(events.map((event) => event.type)).toEqual([
       'waypoint-start',
+      'assistant',
       'tool-call',
       'tool-result',
-      'assistant',
       'assistant',
       'waypoint-end',
     ]);

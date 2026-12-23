@@ -1,0 +1,147 @@
+import type { ChatMessage, LLMProvider, LLMUsage } from '../llm/provider.js';
+import { createCheckpoint } from '../improve/checkpoint.js';
+import { buildSystemPrompt } from './prompt.js';
+import type { ToolRegistry } from '../tools/registry.js';
+import type { ToolResult } from '../tools/types.js';
+import type { TraceRecorder } from '../trace/recorder.js';
+import type { WaypointOutcome } from '../trace/events.js';
+
+export interface WaypointOptions {
+  cwd: string;
+  goal: string;
+  provider: LLMProvider;
+  registry: ToolRegistry;
+  trace?: TraceRecorder;
+  mission?: string;
+  maxIterations?: number;
+}
+
+export interface WaypointRun {
+  /** The runner's claim; verify layers judge whether a claimed success is real. */
+  outcome: WaypointOutcome;
+  iterations: number;
+  reason?: string;
+  finalText: string;
+  usage: LLMUsage;
+  /** Sha of the pre-mutation snapshot, or null when nothing mutating ran. */
+  checkpointSha: string | null;
+}
+
+const DEFAULT_MAX_ITERATIONS = 20;
+const DEFAULT_MISSION = 'improve the codebase you are working in';
+const CHECKPOINT_LABEL_MAX = 40;
+const DONE_PATTERN = /\bDONE\b\s*$/;
+
+const silent: TraceRecorder = { record: () => undefined, flush: async () => undefined };
+
+/**
+ * One goal → tool-call loop → claimed outcome. Checkpoints lazily before the
+ * first mutating tool call, so read-only waypoints cost no git traffic, and
+ * refuses to mutate at all if that checkpoint fails.
+ */
+export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun> {
+  const { cwd, goal, provider, registry } = options;
+  const trace = options.trace ?? silent;
+  const maxIterations = options.maxIterations ?? DEFAULT_MAX_ITERATIONS;
+  const specs = registry.listSpecs();
+  const systemPrompt = buildSystemPrompt({
+    mission: options.mission ?? DEFAULT_MISSION,
+    tools: specs.map((spec) => spec.function.name),
+  });
+
+  const history: ChatMessage[] = [];
+  let usage: LLMUsage = { inputTokens: 0, outputTokens: 0 };
+  let checkpointSha: string | null = null;
+  let iterations = 0;
+
+  const dispatchGuarded = async (
+    name: string,
+    args: Record<string, unknown>
+  ): Promise<ToolResult> => {
+    if (checkpointSha === null && registry.mayMutate(name, args)) {
+      const checkpoint = await createCheckpoint({
+        cwd,
+        label: `waypoint/${goal.slice(0, CHECKPOINT_LABEL_MAX)}`,
+      });
+      if (!checkpoint.ok) {
+        return { ok: false, error: `checkpoint failed, refusing to mutate: ${checkpoint.error}` };
+      }
+      checkpointSha = checkpoint.sha;
+    }
+    return registry.dispatch(name, args, { cwd });
+  };
+
+  const finish = (outcome: WaypointOutcome, finalText: string, reason?: string): WaypointRun => {
+    trace.record({ type: 'waypoint-end', outcome, iterations, ...(reason ? { reason } : {}) });
+    return {
+      outcome,
+      iterations,
+      finalText,
+      usage,
+      checkpointSha,
+      ...(reason ? { reason } : {}),
+    };
+  };
+
+  trace.record({ type: 'waypoint-start', goal });
+
+  while (iterations < maxIterations) {
+    let completion;
+    try {
+      completion = await provider.complete(iterations === 0 ? goal : '', {
+        systemPrompt,
+        history,
+        tools: specs,
+      });
+    } catch (err) {
+      return finish('failure', '', err instanceof Error ? err.message : String(err));
+    }
+    iterations += 1;
+    usage = {
+      inputTokens: usage.inputTokens + completion.usage.inputTokens,
+      outputTokens: usage.outputTokens + completion.usage.outputTokens,
+    };
+    trace.record({
+      type: 'assistant',
+      content: completion.content,
+      toolCalls: completion.toolCalls?.length ?? 0,
+      usage: completion.usage,
+    });
+
+    const toolCalls = completion.toolCalls ?? [];
+    if (toolCalls.length === 0) {
+      const text = completion.content.trim();
+      return DONE_PATTERN.test(text)
+        ? finish('success', text)
+        : finish('abandoned', text, text);
+    }
+
+    history.push({ role: 'assistant', content: completion.content, toolCalls });
+    for (const call of toolCalls) {
+      trace.record({ type: 'tool-call', tool: call.function.name, args: call.function.arguments });
+      const result = await dispatchGuarded(call.function.name, parseArgs(call.function.arguments));
+      trace.record({
+        type: 'tool-result',
+        tool: call.function.name,
+        ok: result.ok,
+        summary: result.ok ? result.value : result.error,
+      });
+      history.push({
+        role: 'tool',
+        toolCallId: call.id,
+        content: result.ok ? result.value : `ERROR: ${result.error}`,
+      });
+    }
+  }
+
+  return finish('failure', '', `max iterations (${maxIterations}) reached without DONE`);
+}
+
+function parseArgs(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
