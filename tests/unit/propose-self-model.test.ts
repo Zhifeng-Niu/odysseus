@@ -122,3 +122,18 @@ describe('self-model', () => {
     expect(await loadSelfModel(path)).toEqual(EMPTY_SELF_MODEL);
   });
 });
+
+describe('self-model bounds', () => {
+  it('keeps the self-model readable: at most eight weaknesses and uncertainties, oldest dropped', () => {
+    let model = EMPTY_SELF_MODEL;
+    for (let i = 0; i < 12; i += 1) {
+      model = addWeakness(model, `weakness ${i}`);
+      model = addUncertainty(model, `question ${i}`);
+    }
+
+    expect(model.weaknesses).toHaveLength(8);
+    expect(model.weaknesses[0]).toBe('weakness 4');
+    expect(model.weaknesses[7]).toBe('weakness 11');
+    expect(model.uncertainties).toHaveLength(8);
+  });
+});

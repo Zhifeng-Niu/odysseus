@@ -191,3 +191,23 @@ describe('generateProposals from probes', () => {
     ]);
   });
 });
+
+describe('generateProposals — stale retries', () => {
+  it('drops a lesson retry for a capability that passes now, whatever the old lesson says', () => {
+    const proposals = generateProposals({
+      summary: summary(['hello-file', 'grep-search', 'glob-find']),
+      tasks,
+      knownGapIds: [],
+      lessons: [
+        lesson('Make the harness probe "history-compaction" pass: implement context compaction', 'failed: worse (delta -1.8)'),
+        lesson('Make the baseline task "grep-search" pass: Find lines', 'failed: max iterations'),
+        lesson('Make the baseline task "tree-list" pass: List the tree', 'failed: max iterations'),
+      ],
+      curve: [],
+      passingIds: ['history-compaction', 'grep-search'],
+    });
+
+    expect(proposals.map((proposal) => proposal.id)).toEqual(['lesson:']);
+    expect(proposals[0]?.goal).toMatch(/Retry: Make the baseline task "tree-list" pass/);
+  });
+});
