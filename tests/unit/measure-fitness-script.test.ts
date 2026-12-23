@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { formatMeasurement, type FitnessMeasurement } from '../../src/measure/fitness-script.js';
 
 const measurement: FitnessMeasurement = {
-  score: 6.5,
-  scriptedSuccessRate: 0.5,
+  score: 5.5,
+  humanSuccessRate: 0.5,
+  authoredSucceeded: 0,
   unitPassed: true,
   probeSuccessRate: 1,
+  authoredIds: [],
   summary: {
     total: 12,
     succeeded: 6,
@@ -27,8 +29,8 @@ describe('formatMeasurement', () => {
   it('prints a human summary by default, naming every failing task', () => {
     const text = formatMeasurement(measurement, { json: false });
 
-    expect(text).toContain('fitness 6.500');
-    expect(text).toContain('scripted 6/12 (0.500)  unit green  probes 1.000');
+    expect(text).toContain('fitness 5.500');
+    expect(text).toContain('human 6/12 (0.500)  authored 0/0  unit green  probes 1.000');
     expect(text).toContain('FAIL grep-search: tool-result: no result recorded for grep');
     expect(text).not.toContain('hello-file');
   });

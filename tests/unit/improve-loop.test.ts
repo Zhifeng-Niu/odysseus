@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -170,13 +170,30 @@ describe('runSelfImprovementLoop', () => {
 });
 
 describe('measureFull and runTaskInRepo on the real harness', () => {
-  it('measures this repo with the human/authored split and lists authored ids', async () => {
-    const measurement = await measureFull(process.cwd());
+  it('measures with the human/authored split: a passing authored task earns its point', async () => {
+    // A fixture cwd keeps `npm test` fast and avoids recursing into this very test.
+    const repo = mkdtempSync(join(tmpdir(), 'odysseus-full-'));
+    dirs.push(repo);
+    mkdirSync(join(repo, 'src/measure/authored'), { recursive: true });
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
+    writeFileSync(
+      join(repo, 'src/measure/authored/easy-win.task.json'),
+      JSON.stringify({
+        id: 'easy-win',
+        goal: 'write a file',
+        steps: [{ toolCalls: [{ id: 'c1', type: 'function', function: { name: 'file-write', arguments: '{"path":"a.txt","content":"a"}' } }] }, { content: 'DONE' }],
+        acceptance: { artifacts: [{ path: 'a.txt', contains: 'a' }] },
+      })
+    );
+
+    const measurement = await measureFull(repo);
 
     expect(measurement.humanSuccessRate).toBeCloseTo(16 / 17, 5);
-    expect(measurement.authoredIds).toEqual([]);
-    expect(measurement.authoredSucceeded).toBe(0);
+    expect(measurement.authoredIds).toEqual(['easy-win']);
+    expect(measurement.authoredSucceeded).toBe(1);
+    expect(measurement.unitPassed).toBe(true);
     expect(measurement.probeResults?.map((probe) => probe.id)).toContain('history-compaction');
+    expect(measurement.score).toBeCloseTo(4 * (16 / 17) + 1 + 2 + 0.6, 5);
   }, 120_000);
 
   it('runs one task by id in this repo through the fitness command', async () => {

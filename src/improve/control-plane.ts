@@ -26,6 +26,7 @@ export const CONTROL_PLANE_PATHS: readonly string[] = [
   'src/measure/task-suite.ts',
   'src/measure/probes.ts',
   'CLAUDE.md',
+  'identity/contract.md',
 ];
 
 /**

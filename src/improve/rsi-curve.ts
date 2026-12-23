@@ -25,6 +25,10 @@ export interface CurveEntry {
   failReason?: string;
   /** Whether the unit suite was green at the after-measurement, when known. */
   unitPassed?: boolean;
+  /** exam: the proposal came from the human-authored baseline; direction: from a self-chosen direction. */
+  origin?: 'exam' | 'direction';
+  /** The frozen self-authored task a direction cycle verified against. */
+  taskSha?: string;
   /** Which provider drove the self-editing waypoint. */
   provider?: string;
   /** Where the proposal came from. */

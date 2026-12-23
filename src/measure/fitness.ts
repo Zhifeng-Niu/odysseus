@@ -2,20 +2,23 @@ import { execFileNoThrow } from '../util/exec.js';
 
 /**
  * The RSI yardstick, on a 0-10 scale:
- *   score = SCRIPTED_WEIGHT × (scripted suite success rate)
+ *   score = HUMAN_WEIGHT × (human baseline success rate)
+ *         + AUTHORED_WEIGHT × min(1, self-authored gains / AUTHORED_TARGET)
  *         + UNIT_WEIGHT × (unit suite green)
  *         + PROBE_WEIGHT × (harness probe success rate)
  *
  * Monotonicity is the mathematical premise of the curve: more success in any
- * suite always means a higher score. The scripted suite drives the real
- * waypoint runner with a deterministic provider, so any edit to the
- * machinery shows up in the rate. All runners are injected: tests run with
- * fakes, the CLI with the baseline tasks, `npm test` and the probes.
+ * suite always means a higher score. The human baseline is the exam people
+ * wrote; the authored term pays one point per self-authored task that passes,
+ * up to AUTHORED_TARGET, so self-authored growth can never exceed its share.
+ * All runners are injected: tests run with fakes, the CLI with the real suites.
  *
- * This file defines the exam the agent is graded on; E1 puts it behind the
- * control-plane guard so no cycle can edit its own grading.
+ * This file defines the exam the agent is graded on; the control-plane guard
+ * keeps it out of every self-improvement cycle so nothing edits its own grading.
  */
-export const SCRIPTED_WEIGHT = 7;
+export const HUMAN_WEIGHT = 4;
+export const AUTHORED_WEIGHT = 3;
+export const AUTHORED_TARGET = 3;
 export const UNIT_WEIGHT = 2;
 export const PROBE_WEIGHT = 1;
 
@@ -27,29 +30,39 @@ export interface SuiteCounts {
   succeeded: number;
 }
 
+export interface ScriptedCounts extends SuiteCounts {
+  humanSucceeded: number;
+  humanTotal: number;
+  authoredSucceeded: number;
+}
+
 export interface FitnessRunners {
-  runScriptedSuite(): Promise<SuiteCounts>;
+  runScriptedSuite(): Promise<ScriptedCounts>;
   runUnitSuite(): Promise<boolean>;
   runProbes(): Promise<SuiteCounts>;
 }
 
 export interface FitnessReport {
-  scriptedSuccessRate: number;
+  humanSuccessRate: number;
+  authoredSucceeded: number;
   unitPassed: boolean;
   probeSuccessRate: number;
   score: number;
 }
 
-export function computeFitness(counts: SuiteCounts & {
+export function computeFitness(counts: {
+  humanSucceeded: number;
+  humanTotal: number;
+  authoredSucceeded?: number;
   unitPassed: boolean;
   probesSucceeded: number;
   probesTotal: number;
 }): number {
-  const probeRate = counts.probesTotal > 0 ? counts.probesSucceeded / counts.probesTotal : 0;
   return (
-    SCRIPTED_WEIGHT * successRate(counts) +
+    HUMAN_WEIGHT * rate(counts.humanSucceeded, counts.humanTotal) +
+    AUTHORED_WEIGHT * Math.min(1, (counts.authoredSucceeded ?? 0) / AUTHORED_TARGET) +
     (counts.unitPassed ? UNIT_WEIGHT : 0) +
-    PROBE_WEIGHT * probeRate
+    PROBE_WEIGHT * rate(counts.probesSucceeded, counts.probesTotal)
   );
 }
 
@@ -57,16 +70,21 @@ export async function measureFitness(runners: FitnessRunners): Promise<FitnessRe
   const suite = await runners.runScriptedSuite();
   const unitPassed = await runners.runUnitSuite();
   const probes = await runners.runProbes();
-  const scriptedSuccessRate = successRate(suite);
-  const probeSuccessRate = successRate(probes);
+  const humanSuccessRate = rate(suite.humanSucceeded, suite.humanTotal);
+  const probeSuccessRate = rate(probes.succeeded, probes.total);
   return {
-    scriptedSuccessRate,
+    humanSuccessRate,
+    authoredSucceeded: suite.authoredSucceeded,
     unitPassed,
     probeSuccessRate,
-    score:
-      SCRIPTED_WEIGHT * scriptedSuccessRate +
-      (unitPassed ? UNIT_WEIGHT : 0) +
-      PROBE_WEIGHT * probeSuccessRate,
+    score: computeFitness({
+      humanSucceeded: suite.humanSucceeded,
+      humanTotal: suite.humanTotal,
+      authoredSucceeded: suite.authoredSucceeded,
+      unitPassed,
+      probesSucceeded: probes.succeeded,
+      probesTotal: probes.total,
+    }),
   };
 }
 
@@ -81,6 +99,6 @@ export async function runUnitSuite(cwd: string): Promise<boolean> {
   return result.exitCode === 0;
 }
 
-function successRate(suite: SuiteCounts): number {
-  return suite.total > 0 ? suite.succeeded / suite.total : 0;
+function rate(succeeded: number, total: number): number {
+  return total > 0 ? succeeded / total : 0;
 }

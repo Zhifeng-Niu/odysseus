@@ -16,6 +16,12 @@ export interface SelfImproveDeps {
   measure(): Promise<number>;
   /** Commits a kept change; returning the new HEAD. Throwing reverts the cycle. */
   commitChanges(message: string): Promise<string>;
+  /**
+   * Last gate before a keep, after fitness has improved. Refusal reverts the
+   * cycle: a gain that breaks an invariant (a frozen task was edited) is not
+   * a gain. Optional; absent means no extra gate.
+   */
+  beforeKeep?(): Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 export type SelfImproveVerdict = CycleVerdict;
@@ -83,6 +89,17 @@ export async function runSelfImprovementCycle(
   const delta = fitnessAfter - fitnessBefore;
 
   if (delta > 0) {
+    const gate = (await deps.beforeKeep?.()) ?? { ok: true as const };
+    if (!gate.ok) {
+      await deps.revertToCheckpoint();
+      return {
+        verdict: 'failure',
+        fitnessBefore,
+        fitnessAfter,
+        changedFiles,
+        failReason: `keep gate: ${gate.error}`,
+      };
+    }
     try {
       const commit = await deps.commitChanges(`rsi: ${goal}`);
       return { verdict: 'improved', delta, fitnessBefore, fitnessAfter, changedFiles, commit };

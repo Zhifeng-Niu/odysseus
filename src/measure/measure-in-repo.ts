@@ -74,3 +74,31 @@ function excerpt(text: string): string {
   const half = EXCERPT_CHARS / 2;
   return `${text.slice(0, half)} … ${text.slice(-half)}`;
 }
+
+const TASK_COMMAND_SUFFIX = ['--task'] as const;
+
+/** Runs one task by id inside the target repo: the pre-check and post-check of a direction. */
+export async function runTaskInRepo(
+  cwd: string,
+  id: string,
+  command: readonly string[] = DEFAULT_MEASURE_COMMAND
+): Promise<{ id: string; passed: boolean; reason: string }> {
+  const [file, ...args] = command;
+  if (file === undefined) throw new MeasureError('measure command is empty', -1, '');
+  const result = await execFileNoThrow(file, [...args, ...TASK_COMMAND_SUFFIX, id], {
+    cwd,
+    timeoutMs: MEASURE_TIMEOUT_MS,
+    env: { ...process.env, NODE_OPTIONS: '' },
+  });
+  if (result.exitCode !== 0) {
+    const output = excerpt(`${result.stdout}\n${result.stderr}`.trim());
+    throw new MeasureError(`task command failed (exit ${result.exitCode}): ${output}`, result.exitCode, output);
+  }
+  const lastLine = result.stdout.trim().split('\n').pop() ?? '';
+  const parsed: unknown = JSON.parse(lastLine);
+  if (typeof parsed !== 'object' || parsed === null || typeof (parsed as { id?: unknown }).id !== 'string') {
+    throw new MeasureError('task command printed an unexpected shape', 0, lastLine);
+  }
+  const record = parsed as { id: string; passed?: unknown; reason?: unknown };
+  return { id: record.id, passed: record.passed === true, reason: typeof record.reason === 'string' ? record.reason : '' };
+}

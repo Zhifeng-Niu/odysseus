@@ -51,6 +51,11 @@ export interface RunCyclesOptions {
   controlPlane?: boolean;
   /** LLM calls one waypoint may make before it is cut off (default 60). */
   maxIterations?: number;
+  /** Marks the curve entry: a self-chosen direction verifying a frozen task. */
+  origin?: 'exam' | 'direction';
+  taskSha?: string;
+  /** Last gate before a keep (see SelfImproveDeps.beforeKeep). */
+  beforeKeep?(): Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 /**
@@ -126,6 +131,7 @@ async function runOneCycle(goal: string, options: RunCyclesOptions): Promise<Cur
         }
         return (await git(cwd, 'rev-parse', 'HEAD')).stdout.trim();
       },
+      ...(options.beforeKeep ? { beforeKeep: options.beforeKeep } : {}),
     },
     { controlPlane: options.controlPlane ?? true }
   );
@@ -141,6 +147,8 @@ async function runOneCycle(goal: string, options: RunCyclesOptions): Promise<Cur
     ...(result.violations !== undefined ? { violations: result.violations } : {}),
     ...(result.failReason !== undefined ? { failReason: result.failReason } : {}),
     ...(lastUnitPassed !== undefined ? { unitPassed: lastUnitPassed } : {}),
+    ...(options.origin !== undefined ? { origin: options.origin } : {}),
+    ...(options.taskSha !== undefined ? { taskSha: options.taskSha } : {}),
     provider: options.provider.getModel(),
     source: options.source ?? 'human',
   };

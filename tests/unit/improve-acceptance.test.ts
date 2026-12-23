@@ -31,6 +31,7 @@ describe('checkAcceptance', () => {
       selfGenerated: { passed: true, proposals: 5 },
       controlPlane: { passed: true, blockedAttempts: 0 },
       zeroRegression: { passed: true, redKeeps: 0 },
+      selfAuthored: { passed: false, gains: 0, required: 3 },
     });
   });
 

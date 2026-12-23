@@ -2,7 +2,7 @@
 /**
  * RSI acceptance check — judges the spike claim from the curve.
  *
- *   npx tsx src/scripts/acceptance.ts [--curve ./rsi-curve.jsonl] [--json]
+ *   npx tsx src/scripts/acceptance.ts [--curve ./rsi-curve.jsonl] [--profile round-one|round-three] [--json]
  *
  * Exit code 0 only when all of it holds: a live streak of five consecutive
  * cycles with netDelta > 0, at least one kept gain proposed by the engine,
@@ -10,7 +10,7 @@
  * unit suite red.
  */
 import { resolve } from 'node:path';
-import { checkAcceptance } from '../improve/acceptance.js';
+import { checkAcceptance, type AcceptanceProfile } from '../improve/acceptance.js';
 import { readCurve } from '../improve/rsi-curve.js';
 
 function flag(name: string, fallback: string): string {
@@ -22,7 +22,10 @@ function flag(name: string, fallback: string): string {
 async function main(): Promise<void> {
   const curvePath = flag('--curve', resolve(process.cwd(), 'rsi-curve.jsonl'));
   const entries = await readCurve(curvePath);
-  const report = checkAcceptance(entries);
+  const profileIndex = process.argv.indexOf('--profile');
+  const profileArg = profileIndex >= 0 ? process.argv[profileIndex + 1] : undefined;
+  const profile: AcceptanceProfile = profileArg === 'round-three' ? 'round-three' : 'round-one';
+  const report = checkAcceptance(entries, { profile });
 
   if (process.argv.includes('--json')) {
     console.log(JSON.stringify(report));
@@ -39,6 +42,10 @@ async function main(): Promise<void> {
       `${mark(report.controlPlane.passed)}  control plane untouched (${report.controlPlane.blockedAttempts} blocked attempts)`
     );
     console.log(`${mark(report.zeroRegression.passed)}  zero regression (${report.zeroRegression.redKeeps} red keeps)`);
+    console.log(
+      `${mark(report.selfAuthored.passed)}  self-authored gains ${report.selfAuthored.gains}/${report.selfAuthored.required} (direction origin + frozen task)`
+    );
+    console.log(`profile: ${profile}`);
     console.log(report.passed ? 'ACCEPTANCE PASSED' : 'ACCEPTANCE NOT MET');
   }
   process.exit(report.passed ? 0 : 1);
