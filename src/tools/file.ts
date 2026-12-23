@@ -198,6 +198,145 @@ export class FileAppendTool implements Tool {
   }
 }
 
+/**
+ * Applies a batch of file-edit style replacements in one call, atomically:
+ * every edit must be applicable against the file as it exists when the
+ * batch starts, or nothing is written at all. Multiple edits to the same
+ * path apply in order; each one sees the output of the previous one.
+ */
+export class MultiEditTool implements Tool {
+  readonly name = 'multi-edit';
+  readonly description =
+    'Apply a batch of file-edit replacements in one atomic call: `edits` is an ordered array ' +
+    'of { path, oldString, newString, replaceAll? }. Every edit is validated first — a missing ' +
+    'oldString, an ambiguous (non-replaceAll) match, an unknown file or a path outside the ' +
+    'agent cwd fails the whole batch and writes nothing. Edits to the same path apply in ' +
+    'order; each one sees the output of the previous one.';
+  readonly parameters = {
+    type: 'object',
+    properties: {
+      edits: {
+        type: 'array',
+        description: 'Ordered batch of edits to apply atomically.',
+        items: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Agent-cwd-relative or absolute path inside the cwd' },
+            oldString: { type: 'string' },
+            newString: { type: 'string' },
+            replaceAll: {
+              type: 'boolean',
+              description: 'Replace every occurrence of oldString (default false: exactly one match).',
+            },
+          },
+          required: ['path', 'oldString', 'newString'],
+        },
+      },
+    },
+    required: ['edits'],
+  };
+
+  mutates(): boolean {
+    return true;
+  }
+
+  async execute(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+    const rawEdits = args.edits;
+    if (!Array.isArray(rawEdits) || rawEdits.length === 0) {
+      return { ok: false, error: 'edits must be a non-empty array' };
+    }
+    if (!rawEdits.every((edit) => edit !== null && typeof edit === 'object' && !Array.isArray(edit))) {
+      return { ok: false, error: 'each edit must be an object' };
+    }
+    // Validate first (paths and shape), so a malformed entry can never
+    // become a half-applied write.
+    const entries: { index: number; path: string; oldString: string; newString: string; replaceAll: boolean }[] = [];
+    for (let index = 0; index < rawEdits.length; index += 1) {
+      const raw = rawEdits[index] as Record<string, unknown>;
+      const rawPath = typeof raw.path === 'string' ? raw.path : '';
+      const oldString = typeof raw.oldString === 'string' ? raw.oldString : '';
+      const rawNew = typeof raw.newString === 'string' ? raw.newString : undefined;
+      if (!rawPath || !oldString) {
+        return { ok: false, error: `edits[${index}]: path and oldString required` };
+      }
+      const resolved = resolveInCtx(rawPath, ctx);
+      if (!resolved.ok) return { ok: false, error: `edits[${index}]: ${resolved.error}` };
+      // undefined keeps the file-edit convention: a missing newString is an
+      // empty replacement, but a non-string is rejected loudly.
+      if (rawNew === undefined && raw.newString !== undefined) {
+        return { ok: false, error: `edits[${index}]: newString must be a string` };
+      }
+      entries.push({
+        index,
+        path: resolved.path,
+        oldString,
+        newString: rawNew ?? '',
+        replaceAll: raw.replaceAll === true,
+      });
+    }
+    try {
+      // Read every file once up front, then apply the whole batch in memory:
+      // a failure at edit N leaves every file exactly as it started.
+      const contents = new Map<string, string>();
+      for (const entry of entries) {
+        if (contents.has(entry.path)) continue;
+        try {
+          contents.set(entry.path, await readFile(entry.path, 'utf8'));
+        } catch (err) {
+          // A missing file is an edit failure like any other: the batch
+          // stops before any write, so the message says so explicitly.
+          return {
+            ok: false,
+            error: `atomic batch failed: edits[${entry.index}]: ${errorMessage(err)} (no files were written)`,
+          };
+        }
+      }
+      const applied: string[] = [];
+      for (const entry of entries) {
+        const original = contents.get(entry.path) as string;
+        const occurrences = original.split(entry.oldString).length - 1;
+        if (occurrences === 0) {
+          return {
+            ok: false,
+            error:
+              `atomic batch failed: edits[${entry.index}]: oldString not found in ${entry.path} ` +
+              '(no files were written)',
+          };
+        }
+        if (!entry.replaceAll && occurrences > 1) {
+          return {
+            ok: false,
+            error:
+              `atomic batch failed: edits[${entry.index}]: oldString ambiguous: ${occurrences} matches in ` +
+              `${entry.path}. Include more context or set replaceAll. (no files were written)`,
+          };
+        }
+        contents.set(
+          entry.path,
+          entry.replaceAll
+            ? original.split(entry.oldString).join(entry.newString)
+            : original.replace(entry.oldString, entry.newString)
+        );
+        applied.push(
+          entry.replaceAll
+            ? `${entry.path}: replaced ${occurrences} occurrence${occurrences === 1 ? '' : 's'}`
+            : `${entry.path}: edited`
+        );
+      }
+      // Only now, with every edit validated and applied in memory, touch disk.
+      for (const [path, content] of contents) {
+        await writeFile(path, content, 'utf8');
+      }
+      return {
+        ok: true,
+        value: `multi-edit: applied ${applied.length} edit${applied.length === 1 ? '' : 's'} (${applied.join('; ')})`,
+      };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  }
+}
+
 export class FileEditTool implements Tool {
   readonly name = 'file-edit';
   readonly description =

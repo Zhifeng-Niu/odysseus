@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FileAppendTool, FileEditTool, FileReadTool, FileWriteTool } from '../../src/tools/file.js';
+import { FileAppendTool, FileEditTool, FileReadTool, FileWriteTool, MultiEditTool } from '../../src/tools/file.js';
 import { truncateForLLM } from '../../src/util/truncate.js';
 import type { ToolContext } from '../../src/tools/types.js';
 
@@ -309,5 +309,174 @@ describe('FileAppendTool', () => {
 
     expect(escape.ok).toBe(false);
     expect(escape.ok === false && escape.error).toMatch(/outside|escapes/);
+  });
+});
+
+describe('MultiEditTool', () => {
+  it('applies edits across multiple files in one call', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'one\n');
+    writeFileSync(join(cwd, 'b.txt'), 'two\n');
+
+    const result = await new MultiEditTool().execute(
+      {
+        edits: [
+          { path: 'a.txt', oldString: 'one', newString: '1' },
+          { path: 'b.txt', oldString: 'two', newString: '2' },
+        ],
+      },
+      ctx
+    );
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('1\n');
+    expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('2\n');
+  });
+
+  it('applies several edits to the same file in order, each seeing the prior result', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'first second third\n');
+
+    const result = await new MultiEditTool().execute(
+      {
+        edits: [
+          { path: 'a.txt', oldString: 'first', newString: '1st' },
+          { path: 'a.txt', oldString: '1st second', newString: '1st 2nd' },
+          { path: 'a.txt', oldString: 'third', newString: '3rd' },
+        ],
+      },
+      ctx
+    );
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('1st 2nd 3rd\n');
+  });
+
+  it('is a mutating tool', () => {
+    expect(new MultiEditTool().mutates()).toBe(true);
+  });
+
+  it('reports which edits ran and how many', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'foo foo\n');
+    writeFileSync(join(cwd, 'b.txt'), 'two\n');
+
+    const result = await new MultiEditTool().execute(
+      {
+        edits: [
+          { path: 'a.txt', oldString: 'foo', newString: 'bar', replaceAll: true },
+          { path: 'b.txt', oldString: 'two', newString: '2' },
+        ],
+      },
+      ctx
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      value:
+        `multi-edit: applied 2 edits (${join(cwd, 'a.txt')}: replaced 2 occurrences; ` +
+        `${join(cwd, 'b.txt')}: edited)`,
+    });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('bar bar\n');
+    expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('2\n');
+  });
+
+  it('writes nothing when a later edit fails: the batch is atomic', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'one\n');
+    writeFileSync(join(cwd, 'b.txt'), 'two\n');
+
+    const result = await new MultiEditTool().execute(
+      {
+        edits: [
+          { path: 'a.txt', oldString: 'one', newString: '1' },
+          { path: 'b.txt', oldString: 'missing', newString: '2' },
+        ],
+      },
+      ctx
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      error: `atomic batch failed: edits[1]: oldString not found in ${join(cwd, 'b.txt')} (no files were written)`,
+    });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('one\n');
+    expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('two\n');
+  });
+
+  it('writes nothing when an edit is ambiguous without replaceAll', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'a b a b\n');
+
+    const result = await new MultiEditTool().execute(
+      {
+        edits: [
+          { path: 'a.txt', oldString: 'b', newString: 'x' },
+          { path: 'a.txt', oldString: 'a', newString: 'y' },
+        ],
+      },
+      ctx
+    );
+
+    // The first edit already matches twice, so the batch dies at edits[0].
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toMatch(/edits\[0\]: oldString ambiguous: 2 matches/);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a b a b\n');
+  });
+
+  it('rejects a missing or empty edits array without touching anything', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'keep me\n');
+
+    const missing = await new MultiEditTool().execute({}, ctx);
+    const empty = await new MultiEditTool().execute({ edits: [] }, ctx);
+
+    expect(missing).toEqual({ ok: false, error: 'edits must be a non-empty array' });
+    expect(empty).toEqual({ ok: false, error: 'edits must be a non-empty array' });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('keep me\n');
+  });
+
+  it('rejects malformed edits and paths outside the agent cwd', async () => {
+    const noPath = await new MultiEditTool().execute(
+      { edits: [{ oldString: 'x', newString: 'y' }] },
+      ctx
+    );
+    const nonString = await new MultiEditTool().execute(
+      { edits: [{ path: 'a.txt', oldString: 'x', newString: 7 }] },
+      ctx
+    );
+    const escape = await new MultiEditTool().execute(
+      { edits: [{ path: '../escape.txt', oldString: 'x', newString: 'y' }] },
+      ctx
+    );
+
+    expect(noPath).toEqual({ ok: false, error: 'edits[0]: path and oldString required' });
+    expect(nonString).toEqual({ ok: false, error: 'edits[0]: newString must be a string' });
+    expect(escape.ok).toBe(false);
+    expect(escape.ok === false && escape.error).toMatch(/edits\[0\]:.*outside/);
+  });
+
+  it('reports a missing file as a structured, atomic failure', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'one\n');
+
+    const result = await new MultiEditTool().execute(
+      {
+        edits: [
+          { path: 'a.txt', oldString: 'one', newString: '1' },
+          { path: 'nope.txt', oldString: 'x', newString: 'y' },
+        ],
+      },
+      ctx
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toMatch(/nope\.txt.*no files were written/);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('one\n');
+  });
+
+  it('treats a missing newString as an empty replacement, like file-edit', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'hello world\n');
+
+    const result = await new MultiEditTool().execute(
+      { edits: [{ path: 'a.txt', oldString: ' world' }] },
+      ctx
+    );
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('hello\n');
   });
 });
