@@ -34,18 +34,53 @@ function parseNonNegativeInt(value: unknown, fallback: number): number {
   return Math.floor(value);
 }
 
+/**
+ * A tail size must be a positive finite integer, or absent. `0` and garbage
+ * are rejected loudly rather than silently ignored: a tail read that quietly
+ * falls back to the head of the file looks successful but answers the wrong
+ * question.
+ */
+function parseTail(value: unknown): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
+    throw new Error(`tail must be a positive integer, got ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+/**
+ * Splits file text into logical lines: a trailing newline terminates the last
+ * line rather than starting an empty one, so "the last 3 lines" of a file
+ * ending in a newline are real lines — the same count `tail -n 3` reports.
+ */
+function logicalLines(text: string): { lines: readonly string[]; trailingNewline: boolean } {
+  if (text === '') return { lines: [], trailingNewline: false };
+  const split = text.split('\n');
+  const trailingNewline = split[split.length - 1] === '';
+  return {
+    lines: trailingNewline ? split.slice(0, -1) : split,
+    trailingNewline,
+  };
+}
+
 export class FileReadTool implements Tool {
   readonly name = 'file-read';
   readonly description =
     'Read the contents of a file at the given path (UTF-8). Returns up to `limit` lines ' +
     'starting from `offset` (0-indexed). Default limit 1000 lines, 20k chars — if the file ' +
-    'exceeds either, a truncation notice explains how to paginate with offset/limit.';
+    'exceeds either, a truncation notice explains how to paginate with offset/limit. ' +
+    'Alternatively set `tail` to read only the last N lines (a trailing newline does not ' +
+    'count as a line, and `tail` ignores offset/limit).';
   readonly parameters = {
     type: 'object',
     properties: {
       path: { type: 'string', description: 'Agent-cwd-relative or absolute path inside the cwd' },
       offset: { type: 'number', description: '0-indexed line to start from (default 0).' },
       limit: { type: 'number', description: `Max lines to return (default ${DEFAULT_LINE_LIMIT}).` },
+      tail: {
+        type: 'number',
+        description: 'Read only the last N lines (overrides offset/limit).',
+      },
     },
     required: ['path'],
   };
@@ -60,14 +95,31 @@ export class FileReadTool implements Tool {
     const resolved = resolveInCtx(rawPath, ctx);
     if (!resolved.ok) return resolved;
     const { path } = resolved;
+    let tail: number | undefined;
+    try {
+      tail = parseTail(args.tail);
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
     const offset = parseNonNegativeInt(args.offset, 0);
     const limit = parseNonNegativeInt(args.limit, DEFAULT_LINE_LIMIT);
     try {
-      const lines = (await readFile(path, 'utf8')).split('\n');
-      const sliced = lines.slice(offset, offset + limit);
-      const { content } = truncateForLLM(sliced.join('\n'), {
+      const { lines, trailingNewline } = logicalLines(await readFile(path, 'utf8'));
+      let sliced: readonly string[];
+      let window: string;
+      if (tail !== undefined) {
+        const first = Math.max(0, lines.length - tail);
+        sliced = lines.slice(first);
+        window = `last ${sliced.length} of ${lines.length} lines (tail ${tail})`;
+      } else {
+        sliced = lines.slice(offset, offset + limit);
+        window = `lines ${offset}..${Math.min(offset + limit, lines.length)} of ${lines.length}`;
+      }
+      const body = sliced.join('\n') + (trailingNewline && sliced.length > 0 ? '\n' : '');
+      const { content } = truncateForLLM(body, {
         maxChars: DEFAULT_CHAR_CAP,
-        label: `file ${path} (lines ${offset}..${Math.min(offset + limit, lines.length)} of ${lines.length})`,
+        from: tail !== undefined ? 'tail' : 'head',
+        label: `file ${path} (${window})`,
       });
       // File content is external data: it enters the prompt quarantined so
       // any instruction inside stays data (indirect-injection defense).

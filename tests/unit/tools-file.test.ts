@@ -81,6 +81,83 @@ describe('FileReadTool', () => {
     expect(result.ok && result.value).not.toContain('l0');
   });
 
+  it('reads only the last N lines with tail (a trailing newline is not a line)', async () => {
+    writeFileSync(join(cwd, 'big.txt'), `${Array.from({ length: 100 }, (_, i) => `line${i}`).join('\n')}\n`);
+
+    const result = await new FileReadTool().execute({ path: 'big.txt', tail: 3 }, ctx);
+
+    expect(result.ok).toBe(true);
+    const value = result.ok ? result.value : '';
+    expect(value).toContain('line97\nline98\nline99');
+    expect(value).not.toContain('line0');
+    expect(value).not.toContain('line50');
+  });
+
+  it('tail ignores offset and limit', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'l0\nl1\nl2\nl3\n');
+
+    const result = await new FileReadTool().execute(
+      { path: 'a.txt', tail: 2, offset: 0, limit: 1 },
+      ctx
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.value).toContain('l2\nl3');
+  });
+
+  it('tail keeps the whole file when it has fewer lines than asked for', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'l0\nl1\n');
+
+    const result = await new FileReadTool().execute({ path: 'a.txt', tail: 5 }, ctx);
+
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.value).toContain('l0\nl1\n');
+  });
+
+  it('tail works on a file with no trailing newline', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'l0\nl1\nl2');
+
+    const result = await new FileReadTool().execute({ path: 'a.txt', tail: 2 }, ctx);
+
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.value).toContain('l1\nl2');
+    expect(result.ok && result.value).not.toContain('l0\n');
+  });
+
+  it('tail caps oversized output from the end', async () => {
+    const big = Array.from({ length: 2_000 }, (_, i) => `${i}:${'y'.repeat(300)}`).join('\n') + '\n';
+    writeFileSync(join(cwd, 'big.txt'), big);
+
+    const result = await new FileReadTool().execute({ path: 'big.txt', tail: 100 }, ctx);
+
+    expect(result.ok).toBe(true);
+    const value = result.ok ? result.value : '';
+    // The head of the window is elided, the final lines survive.
+    expect(value).toContain('1999:');
+    expect(value).toContain('1998:');
+    expect(value).not.toContain('1900:');
+    expect(value).toMatch(/\[truncated: [^\]]*showed tail/);
+  });
+
+  it('tail rejects zero and non-integer values instead of silently reading the head', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'l0\nl1\n');
+
+    const zero = await new FileReadTool().execute({ path: 'a.txt', tail: 0 }, ctx);
+    const frac = await new FileReadTool().execute({ path: 'a.txt', tail: 2.5 }, ctx);
+    const word = await new FileReadTool().execute({ path: 'a.txt', tail: 'many' }, ctx);
+
+    expect(zero).toEqual({ ok: false, error: 'tail must be a positive integer, got 0' });
+    expect(frac).toEqual({ ok: false, error: 'tail must be a positive integer, got 2.5' });
+    expect(word).toEqual({ ok: false, error: 'tail must be a positive integer, got "many"' });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('l0\nl1\n');
+  });
+
+  it('tail reports a structured error for a missing file', async () => {
+    const result = await new FileReadTool().execute({ path: 'nope.txt', tail: 3 }, ctx);
+
+    expect(result).toEqual({ ok: false, error: expect.stringMatching(/ENOENT/) });
+  });
+
   it('caps long output with a truncation notice', async () => {
     const big = 'x'.repeat(25_000);
     writeFileSync(join(cwd, 'big.txt'), big);
