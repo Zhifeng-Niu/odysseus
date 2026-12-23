@@ -164,11 +164,11 @@ describe('runWaypoint', () => {
     expect(run.outcome).toBe('success');
     expect(run.iterations).toBe(3);
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a');
-    const secondHistory = provider.options[1]?.history ?? [];
-    expect(secondHistory[secondHistory.length - 2]).toEqual({ role: 'assistant', content: 'I' });
-    expect(secondHistory[secondHistory.length - 1]).toMatchObject({
-      role: 'user',
-      content: expect.stringMatching(/cut off by the output limit/),
-    });
+    const history = provider.options[1]?.history ?? [];
+    const nudgeIndex = history.findIndex(
+      (message) => message.role === 'user' && /cut off by the output limit/.test(message.content)
+    );
+    expect(nudgeIndex).toBe(2);
+    expect(history[nudgeIndex - 1]).toEqual({ role: 'assistant', content: 'I' });
   });
 });
