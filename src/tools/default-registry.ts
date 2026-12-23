@@ -4,6 +4,7 @@ import { BashTool } from './bash.js';
 import { GitTool } from './git.js';
 import { GrepTool } from './grep.js';
 import { GlobTool } from './glob.js';
+import { NoteTool } from './note.js';
 
 /** The agent's full toolset. New tools register here to become part of fitness. */
 export function createDefaultRegistry(): ToolRegistry {
@@ -16,5 +17,6 @@ export function createDefaultRegistry(): ToolRegistry {
   registry.register(new GitTool());
   registry.register(new GrepTool());
   registry.register(new GlobTool());
+  registry.register(new NoteTool());
   return registry;
 }
