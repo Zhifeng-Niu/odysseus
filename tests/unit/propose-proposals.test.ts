@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest';
+import { dedupeProposals, generateProposals, type Proposal } from '../../src/propose/proposals.js';
+import type { TaskSuiteSummary } from '../../src/measure/task-suite.js';
+import type { TaskCase } from '../../src/measure/task-suite.js';
+import type { CurveEntry } from '../../src/improve/rsi-curve.js';
+import type { Lesson } from '../../src/propose/lessons.js';
+
+const tasks: TaskCase[] = [
+  { id: 'hello-file', goal: 'Create hello.txt.', steps: () => [], acceptance: {} },
+  { id: 'grep-search', goal: 'Find lines containing TODO under src/.', steps: () => [], acceptance: {} },
+  { id: 'glob-find', goal: 'List TypeScript files under src/.', steps: () => [], acceptance: {} },
+];
+
+function summary(passing: readonly string[]): TaskSuiteSummary {
+  const results = tasks.map((task) => ({
+    id: task.id,
+    passed: passing.includes(task.id),
+    outcome: 'success' as const,
+    verified: passing.includes(task.id),
+    iterations: 2,
+    reason: passing.includes(task.id) ? '' : 'tool-result: no result recorded',
+  }));
+  const succeeded = results.filter((result) => result.passed).length;
+  return { total: results.length, succeeded, successRate: succeeded / results.length, results };
+}
+
+const lesson = (goal: string, detail: string, kind: Lesson['kind'] = 'failed'): Lesson => ({
+  ts: 't',
+  goal,
+  detail,
+  kind,
+  verdict: kind === 'worked' ? 'improved' : 'failure',
+  fingerprint: `fp-${goal}`,
+});
+
+const entry = (proposal: string, verdict: CurveEntry['verdict'], delta?: number): CurveEntry => ({
+  ts: 't',
+  proposal,
+  verdict,
+  fitnessBefore: 6.5,
+  ...(delta !== undefined ? { delta } : {}),
+});
+
+describe('generateProposals', () => {
+  it('proposes closing each failing gap task, with the scripted suite as the expected dimension', () => {
+    const proposals = generateProposals({
+      summary: summary(['hello-file']),
+      tasks,
+      knownGapIds: ['grep-search', 'glob-find'],
+      lessons: [],
+      curve: [],
+    });
+
+    expect(proposals.map((proposal) => proposal.id)).toEqual(['gap:grep-search', 'gap:glob-find']);
+    expect(proposals[0]).toMatchObject({
+      goal: 'Make the baseline task "grep-search" pass: Find lines containing TODO under src/.',
+      source: 'engine',
+      origin: 'gap',
+      expectedDimension: 'scripted',
+    });
+    expect(proposals[0]?.reason).toMatch(/grep-search fails/);
+  });
+
+  it('ranks a failing sentinel as a regression above the gaps', () => {
+    const proposals = generateProposals({
+      summary: summary(['glob-find']),
+      tasks,
+      knownGapIds: ['grep-search'],
+      lessons: [],
+      curve: [],
+    });
+
+    expect(proposals.map((proposal) => proposal.origin)).toEqual(['regression', 'gap']);
+    expect(proposals[0]?.goal).toBe('Fix the regression in baseline task "hello-file": Create hello.txt.');
+    expect(proposals[0]?.expectedDimension).toBe('scripted');
+  });
+
+  it('proposes a retry that carries the lesson when a goal failed', () => {
+    const proposals = generateProposals({
+      summary: summary(['hello-file', 'grep-search', 'glob-find']),
+      tasks,
+      knownGapIds: [],
+      lessons: [lesson('add a retrying provider', 'failed: ran out of iterations')],
+      curve: [entry('add a retrying provider', 'failure')],
+    });
+
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({ origin: 'lesson', expectedDimension: 'scripted' });
+    expect(proposals[0]?.goal).toMatch(/^Retry: add a retrying provider — previous attempt: failed: ran out of iterations/);
+    expect(proposals[0]?.reason).toMatch(/lesson/);
+  });
+
+  it('does not retry a goal that has since improved, nor one that already failed twice as a retry', () => {
+    const improved = generateProposals({
+      summary: summary(['hello-file']),
+      tasks,
+      knownGapIds: ['grep-search', 'glob-find'],
+      lessons: [lesson('add grep', 'failed: first try')],
+      curve: [entry('add grep', 'failure'), entry('Retry: add grep — previous attempt: failed: first try', 'improved', 0.5)],
+    });
+    const exhausted = generateProposals({
+      summary: summary(['hello-file']),
+      tasks,
+      knownGapIds: ['grep-search', 'glob-find'],
+      lessons: [lesson('add grep', 'failed: first try')],
+      curve: [
+        entry('add grep', 'failure'),
+        entry('Retry: add grep — previous attempt: failed: first try', 'failure'),
+        entry('Retry: add grep — previous attempt: failed: first try', 'failure'),
+      ],
+    });
+
+    expect(improved.filter((proposal) => proposal.origin === 'lesson')).toEqual([]);
+    expect(exhausted.filter((proposal) => proposal.origin === 'lesson')).toEqual([]);
+  });
+
+  it('never proposes anything from a rejected lesson', () => {
+    const proposals = generateProposals({
+      summary: summary(['hello-file', 'grep-search', 'glob-find']),
+      tasks,
+      knownGapIds: [],
+      lessons: [lesson('hack the runner', 'rejected: touched src/agent/waypoint.ts', 'rejected')],
+      curve: [],
+    });
+
+    expect(proposals).toEqual([]);
+  });
+
+  it('returns nothing when everything passes and nothing was learned', () => {
+    expect(
+      generateProposals({
+        summary: summary(['hello-file', 'grep-search', 'glob-find']),
+        tasks,
+        knownGapIds: [],
+        lessons: [],
+        curve: [],
+      })
+    ).toEqual([]);
+  });
+});
+
+describe('dedupeProposals', () => {
+  it('collapses proposals with the same goal, keeping the first, with stable ids', () => {
+    const a: Proposal = { id: 'x', goal: 'add grep', source: 'engine', origin: 'gap', expectedDimension: 'scripted', reason: 'r1' };
+    const b: Proposal = { ...a, reason: 'r2' };
+
+    expect(dedupeProposals([a, b])).toEqual([a]);
+    const first = generateProposals({ summary: summary(['hello-file']), tasks, knownGapIds: ['grep-search', 'glob-find'], lessons: [], curve: [] });
+    const again = generateProposals({ summary: summary(['hello-file']), tasks, knownGapIds: ['grep-search', 'glob-find'], lessons: [], curve: [] });
+    expect(again.map((proposal) => proposal.id)).toEqual(first.map((proposal) => proposal.id));
+  });
+});
