@@ -1,0 +1,167 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { runTaskSuite, type TaskCase } from '../../src/measure/task-suite.js';
+import {
+  BASELINE_TASKS,
+  EXPECTED_GAP_IDS,
+  SENTINEL_TASK_IDS,
+} from '../../src/measure/baseline-tasks.js';
+import { callTool, reply } from '../../src/llm/scripted.js';
+
+const done = () => reply('DONE');
+
+describe('runTaskSuite', () => {
+  it('passes a case whose claimed success produces the accepted artifact', async () => {
+    const summary = await runTaskSuite([
+      {
+        id: 'ok',
+        goal: 'write hello',
+        steps: () => [callTool('file-write', { path: 'hello.txt', content: 'hello' }), done()],
+        acceptance: { artifacts: [{ path: 'hello.txt', contains: 'hello' }] },
+      },
+    ]);
+
+    expect(summary).toMatchObject({ total: 1, succeeded: 1, successRate: 1 });
+    expect(summary.results[0]).toMatchObject({ id: 'ok', passed: true, outcome: 'success', verified: true });
+  });
+
+  it('does not count a claimed success that mutated nothing (fake completion)', async () => {
+    const summary = await runTaskSuite([
+      { id: 'fake', goal: 'create counter.ts', steps: () => [done()], acceptance: { artifacts: [{ path: 'counter.ts' }] } },
+    ]);
+
+    expect(summary.succeeded).toBe(0);
+    expect(summary.results[0]).toMatchObject({ passed: false, outcome: 'failure', verified: false });
+    expect(summary.results[0]?.reason).toMatch(/no progress/i);
+  });
+
+  it('does not count a claimed success that wrote the wrong artifact', async () => {
+    const summary = await runTaskSuite([
+      {
+        id: 'wrong',
+        goal: 'create counter.ts',
+        steps: () => [callTool('file-write', { path: 'index.ts', content: 'x' }), done()],
+        acceptance: { artifacts: [{ path: 'counter.ts' }] },
+      },
+    ]);
+
+    expect(summary.succeeded).toBe(0);
+    expect(summary.results[0]?.reason).toMatch(/artifact mismatch.*counter\.ts/);
+  });
+
+  it('checks tool results against the trace when the case asks for them', async () => {
+    const passing: TaskCase = {
+      id: 'read-ok',
+      goal: 'read the readme',
+      steps: () => [callTool('file-read', { path: 'README.md' }), done()],
+      acceptance: { toolResults: [{ tool: 'file-read', ok: true, outputContains: ['seed'] }] },
+    };
+    const wrongOutput: TaskCase = {
+      ...passing,
+      id: 'read-wrong',
+      acceptance: { toolResults: [{ tool: 'file-read', outputContains: ['not in there'] }] },
+    };
+    const missingTool: TaskCase = {
+      ...passing,
+      id: 'no-such-tool',
+      steps: () => [callTool('grep', { pattern: 'seed' }), done()],
+      acceptance: { toolResults: [{ tool: 'grep', outputContains: ['README.md'] }] },
+    };
+
+    const summary = await runTaskSuite([passing, wrongOutput, missingTool]);
+
+    expect(summary.results.map((result) => [result.id, result.passed])).toEqual([
+      ['read-ok', true],
+      ['read-wrong', false],
+      ['no-such-tool', false],
+    ]);
+    expect(summary.results[2]?.reason).toMatch(/grep/);
+  });
+
+  it('fails a case whose script runs out of steps before DONE', async () => {
+    const summary = await runTaskSuite([
+      {
+        id: 'exhausted',
+        goal: 'x',
+        steps: () => [callTool('file-write', { path: 'a.txt', content: 'a' })],
+        acceptance: { artifacts: [{ path: 'a.txt' }] },
+      },
+    ]);
+
+    expect(summary.succeeded).toBe(0);
+    expect(summary.results[0]?.reason).toMatch(/ran out of steps/);
+  });
+
+  it('commits seeds before the waypoint so they never count as progress', async () => {
+    const edit: TaskCase = {
+      id: 'edit',
+      goal: 'finalize notes',
+      seed: (root) => writeFileSync(`${root}/notes.md`, 'status: draft'),
+      steps: () => [callTool('file-edit', { path: 'notes.md', oldString: 'draft', newString: 'final' }), done()],
+      acceptance: { artifacts: [{ path: 'notes.md', contains: 'status: final' }] },
+    };
+    const idle: TaskCase = {
+      ...edit,
+      id: 'idle',
+      steps: () => [done()],
+    };
+
+    const summary = await runTaskSuite([edit, idle]);
+
+    expect(summary.results.map((result) => result.passed)).toEqual([true, false]);
+  });
+
+  it('is deterministic across runs', async () => {
+    const cases: TaskCase[] = [
+      {
+        id: 'a',
+        goal: 'shell',
+        steps: () => [callTool('bash', { command: 'mkdir -p out && echo built > out/artifact.txt' }), done()],
+        acceptance: { artifacts: [{ path: 'out/artifact.txt', contains: 'built' }] },
+      },
+      { id: 'b', goal: 'noop', steps: () => [done()], acceptance: { artifacts: [{ path: 'nope' }] } },
+    ];
+
+    const first = await runTaskSuite(cases);
+    const second = await runTaskSuite(cases);
+
+    expect(second).toEqual(first);
+    expect(first.results.map((result) => result.passed)).toEqual([true, false]);
+  });
+});
+
+describe('BASELINE_TASKS', () => {
+  it('has twelve uniquely named tasks, each with a goal, a script and an acceptance', () => {
+    const ids = BASELINE_TASKS.map((task) => task.id);
+    expect(new Set(ids).size).toBe(12);
+    for (const task of BASELINE_TASKS) {
+      expect(task.goal.length).toBeGreaterThan(0);
+      expect(task.steps().length).toBeGreaterThan(0);
+      expect(task.acceptance.artifacts !== undefined || task.acceptance.toolResults !== undefined).toBe(true);
+    }
+    expect([...SENTINEL_TASK_IDS, ...EXPECTED_GAP_IDS].sort()).toEqual([...ids].sort());
+  });
+
+  it('passes every sentinel and fails exactly the declared gaps on the current harness', async () => {
+    const summary = await runTaskSuite(BASELINE_TASKS);
+
+    const passing = summary.results.filter((result) => result.passed).map((result) => result.id).sort();
+    const failing = summary.results.filter((result) => !result.passed).map((result) => result.id).sort();
+    expect(passing).toEqual([...SENTINEL_TASK_IDS].sort());
+    expect(failing).toEqual([...EXPECTED_GAP_IDS].sort());
+    expect(summary.successRate).toBeCloseTo(0.5, 5);
+  }, 30_000);
+
+  it('seeds the files its scripts rely on', () => {
+    const grep = BASELINE_TASKS.find((task) => task.id === 'grep-search');
+    expect(grep?.acceptance.toolResults?.[0]).toMatchObject({ tool: 'grep', outputContains: ['src/a.ts'] });
+    const tail = BASELINE_TASKS.find((task) => task.id === 'read-tail');
+    expect(tail?.acceptance.toolResults?.[0]).toMatchObject({ tool: 'file-read', outputExcludes: ['line0'] });
+  });
+});
+
+describe('seed helper usage', () => {
+  it('lets a seed create directories', () => {
+    mkdirSync('/tmp/odysseus-seed-probe', { recursive: true });
+  });
+});
