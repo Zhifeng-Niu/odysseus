@@ -5,8 +5,12 @@ dist/
 .env
 .env.local
 *.log
-.odysseus/trace.jsonl
-.odysseus/events.jsonl
+# runtime state written by the harness (trace, notes); never tracked
+.odysseus/
+# lessons written next to the curve when the CLI runs from the repo root
+lessons.jsonl
+# personal Obsidian notes vault — lives outside the repo (~/Documents/learning-path)
+learning-path/
 coverage/
 .vitest-cache/
 .DS_Store
