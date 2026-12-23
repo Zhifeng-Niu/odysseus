@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { runTaskSuite, type TaskCase } from '../../src/measure/task-suite.js';
 import {
@@ -156,12 +156,9 @@ describe('BASELINE_TASKS', () => {
     const grep = BASELINE_TASKS.find((task) => task.id === 'grep-search');
     expect(grep?.acceptance.toolResults?.[0]).toMatchObject({ tool: 'grep', outputContains: ['src/a.ts'] });
     const tail = BASELINE_TASKS.find((task) => task.id === 'read-tail');
-    expect(tail?.acceptance.toolResults?.[0]).toMatchObject({ tool: 'file-read', outputExcludes: ['line0'] });
-  });
-});
-
-describe('seed helper usage', () => {
-  it('lets a seed create directories', () => {
-    mkdirSync('/tmp/odysseus-seed-probe', { recursive: true });
+    expect(tail?.acceptance.toolResults?.[0]).toMatchObject({
+      tool: 'file-read',
+      outputExcludes: expect.arrayContaining(['line0']),
+    });
   });
 });

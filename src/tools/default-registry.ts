@@ -1,0 +1,15 @@
+import { ToolRegistry } from './registry.js';
+import { FileEditTool, FileReadTool, FileWriteTool } from './file.js';
+import { BashTool } from './bash.js';
+import { GitTool } from './git.js';
+
+/** The agent's full toolset. New tools register here to become part of fitness. */
+export function createDefaultRegistry(): ToolRegistry {
+  const registry = new ToolRegistry();
+  registry.register(new FileReadTool());
+  registry.register(new FileWriteTool());
+  registry.register(new FileEditTool());
+  registry.register(new BashTool());
+  registry.register(new GitTool());
+  return registry;
+}
