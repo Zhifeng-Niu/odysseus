@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FileAppendTool, FileEditTool, FileReadTool, FileWriteTool, MultiEditTool } from '../../src/tools/file.js';
+import { PatchTool } from '../../src/tools/patch.js';
+import { createDefaultRegistry } from '../../src/tools/default-registry.js';
 import { truncateForLLM } from '../../src/util/truncate.js';
 import type { ToolContext } from '../../src/tools/types.js';
 
@@ -478,5 +480,260 @@ describe('MultiEditTool', () => {
 
     expect(result.ok).toBe(true);
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('hello\n');
+  });
+});
+
+describe('PatchTool', () => {
+  const CODE_TS = 'export function greet() {\n  return "old";\n}\n';
+
+  const patchOf = (hunkLines: string[]) =>
+    ['*** Begin Patch', '*** Update File: code.ts', '@@', ...hunkLines, '*** End Patch'].join('\n');
+
+  it('applies the baseline patch: greeting old -> new', async () => {
+    writeFileSync(join(cwd, 'code.ts'), CODE_TS);
+
+    const result = await new PatchTool().execute(
+      {
+        path: 'code.ts',
+        diff: patchOf([
+          ' export function greet() {',
+          '-  return "old";',
+          '+  return "new";',
+          ' }',
+        ]),
+      },
+      ctx
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      value: `patch: applied 1 hunk to ${join(cwd, 'code.ts')}`,
+    });
+    expect(readFileSync(join(cwd, 'code.ts'), 'utf8')).toBe(
+      'export function greet() {\n  return "new";\n}\n'
+    );
+  });
+
+  it('applies several hunks in order, each seeing the prior result, and keeps the trailing newline', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'one\ntwo\nthree\n');
+
+    const result = await new PatchTool().execute(
+      {
+        path: 'a.txt',
+        diff: [
+          '*** Begin Patch',
+          '*** Update File: a.txt',
+          '@@',
+          '-one',
+          '+1',
+          '@@',
+          '-three',
+          '+3',
+          '*** End Patch',
+        ].join('\n'),
+      },
+      ctx
+    );
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('1\ntwo\n3\n');
+  });
+
+  it('adds and removes lines through whole-line hunks', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'top\nbottom\n');
+
+    const result = await new PatchTool().execute(
+      {
+        path: 'a.txt',
+        diff: patchOf([
+          ' top',
+          '+middle',
+          ' bottom',
+        ]).replace('*** Update File: code.ts', '*** Update File: a.txt'),
+      },
+      ctx
+    );
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('top\nmiddle\nbottom\n');
+  });
+
+  it('preserves a file with no trailing newline', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'one\ntwo');
+
+    const result = await new PatchTool().execute(
+      {
+        path: 'a.txt',
+        diff: ['*** Begin Patch', '*** Update File: a.txt', '@@', '-two', '+2', '*** End Patch'].join('\n'),
+      },
+      ctx
+    );
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('one\n2');
+  });
+
+  it('treats an empty line inside a hunk as context for an empty line', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'x\n\ny\n');
+
+    const result = await new PatchTool().execute(
+      {
+        path: 'a.txt',
+        diff: ['*** Begin Patch', '*** Update File: a.txt', '@@', ' x', '', '-y', '+z', '*** End Patch'].join('\n'),
+      },
+      ctx
+    );
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('x\n\nz\n');
+  });
+
+  it('is a mutating tool', () => {
+    expect(new PatchTool().mutates()).toBe(true);
+  });
+
+  it('rejects a hunk whose context is not found, writing nothing', async () => {
+    writeFileSync(join(cwd, 'code.ts'), CODE_TS);
+
+    const result = await new PatchTool().execute(
+      {
+        path: 'code.ts',
+        diff: patchOf([' export function greet() {', '-  return "absent";', '+  return "new";', ' }']),
+      },
+      ctx
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toMatch(/context not found/);
+    expect(readFileSync(join(cwd, 'code.ts'), 'utf8')).toBe(CODE_TS);
+  });
+
+  it('rejects an ambiguous hunk with multiple matches, writing nothing', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'dupe\ndupe\n');
+
+    const result = await new PatchTool().execute(
+      {
+        path: 'a.txt',
+        diff: ['*** Begin Patch', '*** Update File: a.txt', '@@', '-dupe', '+once', '*** End Patch'].join('\n'),
+      },
+      ctx
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toMatch(/ambiguous: 2 matches/);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('dupe\ndupe\n');
+  });
+
+  it('rejects a hunk that changes nothing', async () => {
+    writeFileSync(join(cwd, 'code.ts'), CODE_TS);
+
+    const result = await new PatchTool().execute(
+      { path: 'code.ts', diff: patchOf([' export function greet() {', ' }']) },
+      ctx
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toMatch(/changes nothing/);
+  });
+
+  it('rejects malformed patches: no envelope, stray content, bad prefix', async () => {
+    writeFileSync(join(cwd, 'code.ts'), CODE_TS);
+
+    const noBegin = await new PatchTool().execute(
+      { path: 'code.ts', diff: patchOf(['-  return "old";', '+  return "new";']).replace('*** Begin Patch\n', '') },
+      ctx
+    );
+    const afterEnd = await new PatchTool().execute(
+      {
+        path: 'code.ts',
+        diff: `${patchOf(['-  return "old";', '+  return "new";'])}\nstray`,
+      },
+      ctx
+    );
+    const badPrefix = await new PatchTool().execute(
+      { path: 'code.ts', diff: patchOf(['*  return "old";', '+  return "new";']) },
+      ctx
+    );
+    const noHunks = await new PatchTool().execute(
+      { path: 'code.ts', diff: ['*** Begin Patch', '*** Update File: code.ts', '*** End Patch'].join('\n') },
+      ctx
+    );
+
+    for (const result of [noBegin, afterEnd, badPrefix, noHunks]) {
+      expect(result.ok).toBe(false);
+    }
+    expect(readFileSync(join(cwd, 'code.ts'), 'utf8')).toBe(CODE_TS);
+  });
+
+  it('rejects a patch whose Update File section disagrees with path', async () => {
+    writeFileSync(join(cwd, 'code.ts'), CODE_TS);
+    writeFileSync(join(cwd, 'other.ts'), CODE_TS);
+
+    const result = await new PatchTool().execute(
+      { path: 'other.ts', diff: patchOf(['-  return "old";', '+  return "new";']) },
+      ctx
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toMatch(/patch updates code\.ts but path is other\.ts/);
+    expect(readFileSync(join(cwd, 'code.ts'), 'utf8')).toBe(CODE_TS);
+  });
+
+  it('refuses multi-file patches and paths outside the agent cwd', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'x\n');
+    writeFileSync(join(cwd, 'b.txt'), 'y\n');
+
+    const twoFiles = await new PatchTool().execute(
+      {
+        path: 'a.txt',
+        diff: [
+          '*** Begin Patch',
+          '*** Update File: a.txt',
+          '@@',
+          '-x',
+          '+1',
+          '*** Update File: b.txt',
+          '*** End Patch',
+        ].join('\n'),
+      },
+      ctx
+    );
+    const escape = await new PatchTool().execute(
+      { path: '../escape.txt', diff: ['*** Begin Patch', '*** Update File: ../escape.txt', '@@', '-x', '+1', '*** End Patch'].join('\n') },
+      ctx
+    );
+
+    expect(twoFiles.ok).toBe(false);
+    expect(twoFiles.ok === false && twoFiles.error).toMatch(/single-file/);
+    expect(escape.ok).toBe(false);
+    expect(escape.ok === false && escape.error).toMatch(/outside/);
+  });
+
+  it('requires path and diff, and fails on a missing file', async () => {
+    const noPath = await new PatchTool().execute({ diff: patchOf(['-a', '+b']) }, ctx);
+    const noDiff = await new PatchTool().execute({ path: 'a.txt' }, ctx);
+    const missingFile = await new PatchTool().execute(
+      { path: 'absent.txt', diff: ['*** Begin Patch', '*** Update File: absent.txt', '@@', '-a', '+b', '*** End Patch'].join('\n') },
+      ctx
+    );
+
+    expect(noPath).toEqual({ ok: false, error: 'path required' });
+    expect(noDiff).toEqual({ ok: false, error: 'diff required' });
+    expect(missingFile.ok).toBe(false);
+    expect(missingFile.ok === false && missingFile.error).toMatch(/absent\.txt/);
+  });
+});
+
+describe('default registry', () => {
+  it('registers patch so the harness can dispatch it', () => {
+    const registry = createDefaultRegistry();
+
+    expect(registry.get('patch')).toBeInstanceOf(PatchTool);
+    expect(registry.listSpecs().map((spec) => spec.function.name)).toContain('patch');
+    expect(registry.mayMutate('patch', { path: 'a.txt', diff: 'x' })).toBe(true);
+    expect(registry.get('patch')?.parameters).toMatchObject({
+      type: 'object',
+      required: ['path', 'diff'],
+    });
   });
 });

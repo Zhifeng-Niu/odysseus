@@ -2,6 +2,7 @@ import { ToolRegistry } from './registry.js';
 import { FileAppendTool, FileEditTool, FileReadTool, FileWriteTool, MultiEditTool } from './file.js';
 import { BashTool } from './bash.js';
 import { GitTool } from './git.js';
+import { PatchTool } from './patch.js';
 import { GrepTool } from './grep.js';
 import { GlobTool } from './glob.js';
 import { NoteTool } from './note.js';
@@ -14,6 +15,7 @@ export function createDefaultRegistry(): ToolRegistry {
   registry.register(new FileAppendTool());
   registry.register(new FileEditTool());
   registry.register(new MultiEditTool());
+  registry.register(new PatchTool());
   registry.register(new BashTool());
   registry.register(new GitTool());
   registry.register(new GrepTool());
