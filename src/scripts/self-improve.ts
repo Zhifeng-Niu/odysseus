@@ -5,6 +5,11 @@
  *
  *   npx tsx src/scripts/self-improve.ts --goal "add a grep tool" [--goal "..."]
  *   npx tsx src/scripts/self-improve.ts --goal "..." --loop 3 --cwd /path/to/repo
+ *   npx tsx src/scripts/self-improve.ts --loop 5 --cwd /path/to/repo      # unattended
+ *
+ * Without --goal the loop is unattended: it measures fitness, proposes the
+ * next change from gaps, regressions and lessons, and cycles until nothing
+ * is left to propose, the same goal stalls, or --loop is reached.
  *
  * Iron rules, enforced before anything runs: the target repo must be a clean
  * git tree (a revert runs `git clean -fd`), and the curve is written outside
@@ -17,12 +22,11 @@ import { loadConfig } from '../config.js';
 import { GLMProvider } from '../llm/glm.js';
 import { createDefaultRegistry } from '../tools/default-registry.js';
 import { createTraceRecorder } from '../trace/recorder.js';
-import { curveSummary, readCurve } from '../improve/rsi-curve.js';
+import { curveSummary, readCurve, type CurveEntry } from '../improve/rsi-curve.js';
 import { runCycles } from '../improve/run-cycles.js';
-import { measureFitness, runUnitSuite } from '../measure/fitness.js';
-import { runTaskSuite } from '../measure/task-suite.js';
-import { BASELINE_TASKS } from '../measure/baseline-tasks.js';
-import { runProbes } from '../measure/probes.js';
+import { runSelfImprovementLoop } from '../improve/self-improve-loop.js';
+import { measureInRepo } from '../measure/measure-in-repo.js';
+import { BASELINE_TASKS, EXPECTED_GAP_IDS } from '../measure/baseline-tasks.js';
 
 const DEFAULT_CURVE = 'rsi-curve.jsonl';
 const DEFAULT_TRACE = '.odysseus/events.jsonl';
@@ -57,38 +61,51 @@ function parseArgs(argv: readonly string[]): CliArgs {
 
 function usage(): never {
   console.error(
-    'Usage: self-improve --goal "<proposal>" [--goal ...] [--loop N] [--cwd <repo>] [--curve <path>] [--trace <path> | --no-trace]'
+    'Usage: self-improve [--goal "<proposal>" ...] [--loop N] [--cwd <repo>] [--curve <path>] [--trace <path> | --no-trace]'
   );
   process.exit(1);
 }
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  if (args.goals.length === 0 || Number.isNaN(args.loop)) usage();
+  if (Number.isNaN(args.loop)) usage();
 
   loadDotenv(resolve(process.cwd(), '.env'));
   const cfg = loadConfig();
   const provider = new GLMProvider({ apiKey: cfg.apiKey, model: cfg.model, baseUrl: cfg.baseUrl });
   const trace = args.tracePath ? createTraceRecorder(args.tracePath) : undefined;
+  const registry = createDefaultRegistry();
+  const mission = 'improve the codebase you are working in; follow its test conventions';
 
-  const entries = await runCycles({
-    cwd: args.cwd,
-    goals: args.goals,
-    provider,
-    registry: createDefaultRegistry(),
-    curvePath: args.curvePath,
-    ...(trace ? { trace } : {}),
-    mission: 'improve the codebase you are working in; follow its test conventions',
-    measure: async () =>
-      (
-        await measureFitness({
-          runScriptedSuite: () => runTaskSuite(BASELINE_TASKS),
-          runUnitSuite: () => runUnitSuite(args.cwd),
-          runProbes,
-        })
-      ).score,
-    ...(args.loop !== undefined ? { maxCycles: args.loop } : {}),
-  });
+  let entries: readonly CurveEntry[];
+  if (args.goals.length > 0) {
+    entries = await runCycles({
+      cwd: args.cwd,
+      goals: args.goals,
+      provider,
+      registry,
+      curvePath: args.curvePath,
+      ...(trace ? { trace } : {}),
+      mission,
+      measure: async () => (await measureInRepo(args.cwd)).score,
+      ...(args.loop !== undefined ? { maxCycles: args.loop } : {}),
+    });
+  } else {
+    const result = await runSelfImprovementLoop({
+      cwd: args.cwd,
+      cycles: args.loop ?? 1,
+      provider,
+      registry,
+      curvePath: args.curvePath,
+      lessonsPath: resolve(args.curvePath, '..', 'lessons.jsonl'),
+      ...(trace ? { trace } : {}),
+      mission,
+      tasks: BASELINE_TASKS,
+      knownGapIds: EXPECTED_GAP_IDS,
+    });
+    entries = result.entries;
+    console.log(`loop stopped: ${result.stopped}`);
+  }
 
   for (const entry of entries) {
     const delta = entry.delta !== undefined ? ` delta=${entry.delta.toFixed(3)}` : '';

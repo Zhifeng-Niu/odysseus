@@ -1,0 +1,76 @@
+import { execFileNoThrow } from '../util/exec.js';
+import type { FitnessMeasurement } from './fitness-script.js';
+
+/** The in-repo fitness command: run inside the target repo, never in-process. */
+export const DEFAULT_MEASURE_COMMAND: readonly string[] = [
+  'npx',
+  'tsx',
+  'src/scripts/fitness.ts',
+  '--json',
+];
+
+const MEASURE_TIMEOUT_MS = 900_000;
+const EXCERPT_CHARS = 400;
+
+export class MeasureError extends Error {
+  constructor(
+    message: string,
+    readonly exitCode: number,
+    readonly output: string
+  ) {
+    super(message);
+    this.name = 'MeasureError';
+  }
+}
+
+/**
+ * Measures fitness by running the fitness command inside `cwd`, so the code
+ * being measured is the code on disk there — including anything a cycle just
+ * edited. Parses the JSON line it prints.
+ */
+export async function measureInRepo(
+  cwd: string,
+  command: readonly string[] = DEFAULT_MEASURE_COMMAND
+): Promise<FitnessMeasurement> {
+  const [file, ...args] = command;
+  if (file === undefined) throw new MeasureError('measure command is empty', -1, '');
+  const result = await execFileNoThrow(file, args, {
+    cwd,
+    timeoutMs: MEASURE_TIMEOUT_MS,
+    // A parent tsx loader injected through NODE_OPTIONS breaks nested vitest workers.
+    env: { ...process.env, NODE_OPTIONS: '' },
+  });
+  if (result.exitCode !== 0) {
+    const output = excerpt(`${result.stdout}\n${result.stderr}`.trim());
+    throw new MeasureError(`fitness command failed (exit ${result.exitCode}): ${output}`, result.exitCode, output);
+  }
+  const lastLine = result.stdout.trim().split('\n').pop() ?? '';
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(lastLine);
+  } catch {
+    throw new MeasureError(`fitness command printed no JSON: ${excerpt(result.stdout)}`, 0, result.stdout);
+  }
+  if (!isMeasurement(parsed)) {
+    throw new MeasureError('fitness command printed an unexpected shape', 0, lastLine);
+  }
+  return parsed;
+}
+
+function isMeasurement(value: unknown): value is FitnessMeasurement {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Partial<FitnessMeasurement>;
+  return (
+    typeof record.score === 'number' &&
+    typeof record.unitPassed === 'boolean' &&
+    typeof record.summary === 'object' &&
+    record.summary !== null
+  );
+}
+
+/** Keeps the head (where the error line is) and the tail (where the stack ends). */
+function excerpt(text: string): string {
+  if (text.length <= EXCERPT_CHARS) return text;
+  const half = EXCERPT_CHARS / 2;
+  return `${text.slice(0, half)} … ${text.slice(-half)}`;
+}
