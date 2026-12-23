@@ -120,7 +120,9 @@ describe('runCycles with lessons', () => {
     dirs.push(scratch);
     const provider = new ScriptedProvider([
       reply('I cannot proceed: the spec is missing.'),
+      reply('Blocked: the spec is missing.'),
       reply('I cannot proceed: still missing.'),
+      reply('Blocked: still missing.'),
     ]);
 
     const entries = await runCycles({
@@ -136,8 +138,9 @@ describe('runCycles with lessons', () => {
     expect(entries.map((entry) => entry.verdict)).toEqual(['failure', 'failure']);
     const lessons = await loadLessons(join(scratch, 'lessons.jsonl'));
     expect(lessons.map((lesson) => lesson.goal)).toEqual(['first try', 'second try']);
-    expect(lessons[0]?.detail).toMatch(/failed: I cannot proceed/);
+    expect(lessons[0]?.detail).toMatch(/failed: Blocked: the spec is missing/);
+    // Two calls per waypoint now (the DONE nudge): cycle two starts at index 2.
     expect(provider.options[0]?.systemPrompt ?? '').not.toContain('Lessons from previous cycles');
-    expect(provider.options[1]?.systemPrompt ?? '').toContain('first try: failed: I cannot proceed');
+    expect(provider.options[2]?.systemPrompt ?? '').toContain('first try: failed: Blocked: the spec is missing');
   });
 });

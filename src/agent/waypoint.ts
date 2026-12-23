@@ -33,10 +33,13 @@ export interface WaypointRun {
 export const DEFAULT_MAX_ITERATIONS = 60;
 const DEFAULT_MISSION = 'improve the codebase you are working in';
 const CHECKPOINT_LABEL_MAX = 40;
-const DONE_PATTERN = /\bDONE\b\s*$/;
+const DONE_PATTERN = /\bDONE\b/;
 const OUTPUT_LIMIT_NUDGE =
   'Your previous response was cut off by the output limit before it was finished. ' +
   'Continue exactly where you stopped, in smaller steps: at most one tool call per turn, and keep prose short.';
+const DONE_NUDGE =
+  'You stopped without the completion signal. If the goal is fully achieved, reply with exactly DONE and nothing else. ' +
+  'If you are blocked, describe the blocker and stop.';
 
 const silent: TraceRecorder = { record: () => undefined, flush: async () => undefined };
 
@@ -62,6 +65,7 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
   let usage: LLMUsage = { inputTokens: 0, outputTokens: 0 };
   let checkpointSha: string | null = null;
   let iterations = 0;
+  let doneNudged = false;
 
   const dispatchGuarded = async (
     name: string,
@@ -123,9 +127,16 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
     }
     if (toolCalls.length === 0) {
       const text = completion.content.trim();
-      return DONE_PATTERN.test(text)
-        ? finish('success', text)
-        : finish('abandoned', text, text);
+      if (DONE_PATTERN.test(text)) return finish('success', text);
+      // No DONE: a capable model often writes a summary instead of the bare
+      // signal. Ask once before believing it gave up.
+      if (!doneNudged) {
+        doneNudged = true;
+        history.push({ role: 'assistant', content: completion.content });
+        history.push({ role: 'user', content: DONE_NUDGE });
+        continue;
+      }
+      return finish('abandoned', text, text);
     }
 
     history.push({ role: 'assistant', content: completion.content, toolCalls });

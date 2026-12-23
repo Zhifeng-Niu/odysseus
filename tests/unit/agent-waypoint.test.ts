@@ -94,15 +94,45 @@ describe('runWaypoint', () => {
     expect(gitIn(cwd, 'rev-list', '--count', 'HEAD').trim()).toBe('1');
   });
 
-  it('marks the waypoint abandoned when the model stops without DONE', async () => {
+  it('marks the waypoint abandoned only after asking once whether it is really done', async () => {
     const cwd = repo();
-    const provider = new ScriptedProvider([reply('I cannot proceed: the spec is missing.')]);
+    const provider = new ScriptedProvider([
+      reply('I cannot proceed: the spec is missing.'),
+      reply('Still blocked: the spec is missing.'),
+    ]);
 
     const run = await runWaypoint({ cwd, goal: 'do the impossible', provider, registry: registry() });
 
     expect(run.outcome).toBe('abandoned');
-    expect(run.reason).toBe('I cannot proceed: the spec is missing.');
-    expect(run.iterations).toBe(1);
+    expect(run.reason).toBe('Still blocked: the spec is missing.');
+    expect(run.iterations).toBe(2);
+    const history = provider.options[1]?.history ?? [];
+    expect(history[history.length - 1]).toMatchObject({ role: 'user', content: expect.stringContaining('DONE') });
+  });
+
+  it('accepts a summary that ends without DONE once the model confirms with DONE', async () => {
+    const cwd = repo();
+    const provider = new ScriptedProvider([
+      callTool('file-write', { path: 'a.txt', content: 'a' }, 'c1'),
+      reply('The grep-search baseline task now passes. Summary: added a.ts with tests.'),
+      reply('DONE'),
+    ]);
+
+    const run = await runWaypoint({ cwd, goal: 'add a.txt', provider, registry: registry() });
+
+    expect(run.outcome).toBe('success');
+    expect(run.iterations).toBe(3);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a');
+  });
+
+  it('accepts DONE anywhere in the final reply', async () => {
+    const cwd = repo();
+    const provider = new ScriptedProvider([callTool('file-write', { path: 'a.txt', content: 'a' }), reply('All set — DONE.')]);
+
+    const run = await runWaypoint({ cwd, goal: 'add a.txt', provider, registry: registry() });
+
+    expect(run.outcome).toBe('success');
+    expect(run.iterations).toBe(2);
   });
 
   it('fails when the provider errors', async () => {
