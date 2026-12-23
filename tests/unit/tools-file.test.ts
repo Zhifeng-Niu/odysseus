@@ -180,6 +180,62 @@ describe('FileReadTool', () => {
     expect(result.ok).toBe(false);
     expect(result.ok === false && result.error).toMatch(/ENOENT/);
   });
+
+  it('reads several files in one batch call and lists every path', async () => {
+    writeFileSync(join(cwd, 'app.conf'), 'service_name = "atlas"\n');
+    writeFileSync(join(cwd, 'deploy.env'), 'SERVICE_ID=edge-atlas\n');
+    writeFileSync(join(cwd, 'schema.dtl'), 'label = "atlas"\n');
+    const tool = new FileReadTool();
+
+    const result = await tool.execute(
+      { paths: ['app.conf', 'deploy.env', 'schema.dtl'] },
+      ctx,
+    );
+
+    expect(result.ok).toBe(true);
+    const value = result.ok ? result.value : '';
+    expect(value).toContain(join(cwd, 'app.conf'));
+    expect(value).toContain(join(cwd, 'deploy.env'));
+    expect(value).toContain(join(cwd, 'schema.dtl'));
+    expect(value).toContain('service_name = "atlas"');
+    expect(value).toContain('SERVICE_ID=edge-atlas');
+    expect(value).toContain('label = "atlas"');
+    // Same quarantine contract as a single-file read.
+    expect(value).toMatch(/^<<<UNTRUSTED-[0-9a-f]{8} origin="file-read"/);
+    expect(value.trim().endsWith(`<<<UNTRUSTED-${value.match(/^<<<UNTRUSTED-([0-9a-f]{8})/)?.[1]} END>>>`)).toBe(true);
+    expect(tool.mutates?.({})).toBe(false);
+  });
+
+  it('batch mode does not mutate and does not require the path argument', () => {
+    const tool = new FileReadTool();
+    expect(tool.parameters.required ?? []).not.toContain('path');
+    expect(tool.parameters.required ?? []).not.toContain('paths');
+    expect(tool.mutates?.({ paths: ['x'] })).toBe(false);
+  });
+
+  it('rejects an empty paths array', async () => {
+    const result = await new FileReadTool().execute({ paths: [] }, ctx);
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toContain('non-empty');
+  });
+
+  it('rejects empty-string entries in paths', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'hi\n');
+    const result = await new FileReadTool().execute({ paths: ['a.txt', ''] }, ctx);
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toContain('non-empty string');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('hi\n');
+  });
+
+  it('reports a missing file in a batch as a structured error', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'hi\n');
+    const result = await new FileReadTool().execute({ paths: ['a.txt', 'nope.txt'] }, ctx);
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toMatch(/ENOENT/);
+  });
 });
 
 describe('FileEditTool', () => {

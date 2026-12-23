@@ -71,7 +71,9 @@ export class FileReadTool implements Tool {
     'starting from `offset` (0-indexed). Default limit 1000 lines, 20k chars — if the file ' +
     'exceeds either, a truncation notice explains how to paginate with offset/limit. ' +
     'Alternatively set `tail` to read only the last N lines (a trailing newline does not ' +
-    'count as a line, and `tail` ignores offset/limit).';
+    'count as a line, and `tail` ignores offset/limit). Batch mode: pass `paths` (array of ' +
+    'paths) to read every listed file in one call — each path followed by its content — ' +
+    'so cross-file edits can be planned from a single bounded read.';
   readonly parameters = {
     type: 'object',
     properties: {
@@ -82,8 +84,14 @@ export class FileReadTool implements Tool {
         type: 'number',
         description: 'Read only the last N lines (overrides offset/limit).',
       },
+      paths: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Batch mode: read every file in this list in one call; the result contains each ' +
+          'path followed by its content. Mutually exclusive with path/offset/limit/tail.',
+      },
     },
-    required: ['path'],
   };
 
   mutates(): boolean {
@@ -91,6 +99,7 @@ export class FileReadTool implements Tool {
   }
 
   async execute(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+    if (Array.isArray(args.paths)) return this.executeBatch(args.paths, ctx);
     const rawPath = String(args.path ?? '');
     if (!rawPath) return { ok: false, error: 'path required' };
     const resolved = resolveInCtx(rawPath, ctx);
@@ -127,6 +136,49 @@ export class FileReadTool implements Tool {
       return {
         ok: true,
         value: quarantineExternalContent(content, { origin: 'file-read', provenance: `path=${path}` }),
+      };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  }
+
+  /**
+   * Batch mode: read every file in `paths` in one call. The result contains
+   * each requested path followed by its content, so callers can plan
+   * cross-file edits from a single bounded read. Same quarantine contract as
+   * single-file reads: file content is external data and stays quarantined.
+   */
+  private async executeBatch(paths: readonly unknown[], ctx: ToolContext): Promise<ToolResult> {
+    if (paths.length === 0) return { ok: false, error: 'paths must be a non-empty array' };
+    const resolvedPaths: string[] = [];
+    for (const entry of paths) {
+      const rawPath = String(entry ?? '');
+      if (!rawPath) return { ok: false, error: 'every entry in paths must be a non-empty string' };
+      const resolved = resolveInCtx(rawPath, ctx);
+      if (!resolved.ok) return resolved;
+      resolvedPaths.push(resolved.path);
+    }
+    try {
+      const sections: string[] = [];
+      for (const path of resolvedPaths) {
+        const { content } = truncateForLLM(await readFile(path, 'utf8'), {
+          maxChars: DEFAULT_CHAR_CAP,
+          from: 'head',
+          label: `file ${path}`,
+        });
+        sections.push(`${path}:\n${content}`);
+      }
+      const { content } = truncateForLLM(sections.join('\n\n'), {
+        maxChars: DEFAULT_CHAR_CAP,
+        from: 'head',
+        label: `batch read of ${resolvedPaths.length} files`,
+      });
+      return {
+        ok: true,
+        value: quarantineExternalContent(content, {
+          origin: 'file-read',
+          provenance: `paths=${resolvedPaths.join(',')}`,
+        }),
       };
     } catch (err) {
       return { ok: false, error: errorMessage(err) };
