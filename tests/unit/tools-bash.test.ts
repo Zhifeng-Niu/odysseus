@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -21,16 +21,13 @@ describe('BashTool', () => {
   it('runs the command in the agent cwd and returns stdout', async () => {
     writeFileSync(join(cwd, 'marker.txt'), 'x');
 
-    const result = await new BashTool().execute(
-      { command: 'pwd && ls marker.txt' },
-      ctx
-    );
+    const result = await new BashTool().execute({ command: 'pwd && ls marker.txt' }, ctx);
 
     expect(result.ok).toBe(true);
     const value = result.ok ? result.value : '';
     // macOS tmp dirs resolve through a symlink; compare against the physical path.
     expect(value).toContain('marker.txt');
-    expect(value.trim().split('\n')[0]).toBe(realpathOf(cwd));
+    expect(value.trim().split('\n')[0]).toBe(realpathSync(cwd));
   });
 
   it('returns a structured error with stderr on a non-zero exit', async () => {
@@ -68,9 +65,3 @@ describe('BashTool', () => {
     });
   });
 });
-
-function realpathOf(dir: string): string {
-  return realpathSync(dir);
-}
-
-import { realpathSync } from 'node:fs';
