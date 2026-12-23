@@ -171,3 +171,20 @@ describe('applyDream', () => {
     expect(model.uncertainties).toEqual(['whether the user prefers short reports']);
   });
 });
+
+describe('resolved weaknesses', () => {
+  it('lets a reflection retire a weakness that later evidence disproved', () => {
+    const dream = parseDream(
+      JSON.stringify({ directions: [], weaknesses: ['a new one'], resolvedWeaknesses: ['stale observation', 'missing one'], uncertainties: [] })
+    );
+
+    expect(dream.resolvedWeaknesses).toEqual(['stale observation', 'missing one']);
+
+    const model = applyDream(
+      { ...EMPTY_SELF_MODEL, weaknesses: ['stale observation', 'still true'] },
+      dream
+    );
+
+    expect(model.weaknesses).toEqual(['still true', 'a new one']);
+  });
+});

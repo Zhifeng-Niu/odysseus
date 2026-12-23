@@ -13,6 +13,7 @@ import { gitIn } from '../helpers/git-repo.js';
 import { ScriptedProvider, callTool, reply } from '../../src/llm/scripted.js';
 import { createDefaultRegistry } from '../../src/tools/default-registry.js';
 import type { TaskCase } from '../../src/measure/task-suite.js';
+import type { TraceEvent } from '../../src/trace/events.js';
 
 /**
  * A stand-in "agent repo": its fitness script scores the harness from
@@ -345,5 +346,24 @@ describe('runSelfImprovementLoop — self-determined direction', () => {
     expect(existsSync(join(f.cwd, 'src/measure/authored/repo-map.task.json'))).toBe(false);
     expect(gitIn(f.cwd, 'status', '--porcelain').trim()).toBe('');
     expect((await loadSelfModel(join(f.scratch, 'self-model.md'))).directions[0]?.status).toBe('abandoned');
+  }, 60_000);
+});
+
+describe('runSelfImprovementLoop with seeded experience', () => {
+  it('feeds the agent its own history into the first reflection', async () => {
+    const f = directionFixture();
+    const provider = new ScriptedProvider([reply(EMPTY_DREAM_JSON)]);
+    const seed: TraceEvent[] = [
+      { ts: 't1', type: 'waypoint-start', goal: 'add grep' },
+      { ts: 't2', type: 'tool-call', tool: 'bash', args: '{}' },
+      { ts: 't3', type: 'tool-call', tool: 'file-read', args: '{}' },
+      { ts: 't4', type: 'waypoint-end', outcome: 'success', iterations: 4 },
+    ];
+
+    await runSelfImprovementLoop({ ...v3Options(f, provider), cycles: 1, seedEvents: seed });
+
+    const dreamPrompt = provider.options[0]?.systemPrompt ? provider.prompts[0] : '';
+    expect(dreamPrompt).toContain('waypoints: 1');
+    expect(dreamPrompt).toContain('add grep: success, 4 iterations, 2 tool calls, 2 exploration');
   }, 60_000);
 });
