@@ -1,0 +1,141 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runWaypoint } from '../../src/agent/waypoint.js';
+import { buildSystemPrompt } from '../../src/agent/prompt.js';
+import { ScriptedProvider, callTool, reply } from '../../src/llm/scripted.js';
+import { LLMError } from '../../src/llm/glm.js';
+import { FileReadTool, FileWriteTool } from '../../src/tools/file.js';
+import { ToolRegistry } from '../../src/tools/registry.js';
+import { createTraceRecorder } from '../../src/trace/recorder.js';
+import { readJsonl } from '../../src/trace/jsonl.js';
+import type { LLMProvider } from '../../src/llm/provider.js';
+import { gitIn, makeGitRepo, removeDir } from '../helpers/git-repo.js';
+
+const dirs: string[] = [];
+function repo(): string {
+  const dir = makeGitRepo();
+  dirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0)) removeDir(dir);
+});
+
+function registry(): ToolRegistry {
+  const registry = new ToolRegistry();
+  registry.register(new FileReadTool());
+  registry.register(new FileWriteTool());
+  return registry;
+}
+
+describe('buildSystemPrompt', () => {
+  it('states the mission, the tools and the DONE / blocker protocol', () => {
+    const prompt = buildSystemPrompt({ mission: 'improve yourself', tools: ['file-read', 'bash'] });
+
+    expect(prompt).toContain('improve yourself');
+    expect(prompt).toContain('file-read, bash');
+    expect(prompt).toMatch(/DONE/);
+    expect(prompt).toMatch(/blocker/);
+  });
+});
+
+describe('runWaypoint', () => {
+  it('runs tool calls until DONE and checkpoints lazily before the first mutation', async () => {
+    const cwd = repo();
+    const provider = new ScriptedProvider([
+      callTool('file-write', { path: 'a.txt', content: 'hi' }, 'c1'),
+      reply('All set. DONE'),
+    ]);
+    const tracePath = join(cwd, 'trace', 'events.jsonl');
+    const trace = createTraceRecorder(tracePath);
+
+    const run = await runWaypoint({ cwd, goal: 'create a.txt', provider, registry: registry(), trace });
+    await trace.flush();
+
+    expect(run.outcome).toBe('success');
+    expect(run.iterations).toBe(2);
+    expect(run.finalText).toBe('All set. DONE');
+    expect(run.usage).toEqual({ inputTokens: 0, outputTokens: 0 });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('hi');
+    expect(run.checkpointSha).not.toBeNull();
+    expect(gitIn(cwd, 'log', '--pretty=%s')).toContain('checkpoint/');
+    expect(gitIn(cwd, 'rev-list', '--count', 'HEAD').trim()).toBe('2');
+
+    expect(provider.prompts).toEqual(['create a.txt', '']);
+    const events = (await readJsonl(tracePath)) as Array<{ type: string }>;
+    expect(events.map((event) => event.type)).toEqual([
+      'waypoint-start',
+      'tool-call',
+      'tool-result',
+      'assistant',
+      'assistant',
+      'waypoint-end',
+    ]);
+  });
+
+  it('does not checkpoint a waypoint that only reads', async () => {
+    const cwd = repo();
+    const provider = new ScriptedProvider([
+      callTool('file-read', { path: 'README.md' }, 'c1'),
+      reply('DONE'),
+    ]);
+
+    const run = await runWaypoint({ cwd, goal: 'read the readme', provider, registry: registry() });
+
+    expect(run.outcome).toBe('success');
+    expect(run.checkpointSha).toBeNull();
+    expect(gitIn(cwd, 'rev-list', '--count', 'HEAD').trim()).toBe('1');
+  });
+
+  it('marks the waypoint abandoned when the model stops without DONE', async () => {
+    const cwd = repo();
+    const provider = new ScriptedProvider([reply('I cannot proceed: the spec is missing.')]);
+
+    const run = await runWaypoint({ cwd, goal: 'do the impossible', provider, registry: registry() });
+
+    expect(run.outcome).toBe('abandoned');
+    expect(run.reason).toBe('I cannot proceed: the spec is missing.');
+    expect(run.iterations).toBe(1);
+  });
+
+  it('fails when the provider errors', async () => {
+    const cwd = repo();
+    const provider: LLMProvider = {
+      getModel: () => 'broken',
+      complete: async () => Promise.reject(new LLMError('GLM API 500', 500, 'down')),
+    };
+
+    const run = await runWaypoint({ cwd, goal: 'x', provider, registry: registry() });
+
+    expect(run.outcome).toBe('failure');
+    expect(run.reason).toMatch(/GLM API 500/);
+    expect(run.iterations).toBe(0);
+  });
+
+  it('fails after max iterations of unbounded tool calling', async () => {
+    const cwd = repo();
+    const toolCalls = Array.from({ length: 5 }, (_, i) => callTool('file-read', { path: 'README.md' }, `c${i}`));
+    const provider = new ScriptedProvider(toolCalls);
+
+    const run = await runWaypoint({ cwd, goal: 'loop forever', provider, registry: registry(), maxIterations: 3 });
+
+    expect(run.outcome).toBe('failure');
+    expect(run.reason).toMatch(/max iterations/i);
+    expect(run.iterations).toBe(3);
+    expect(provider.remaining).toBe(2);
+  });
+
+  it('feeds tool errors back to the model as tool results and keeps going', async () => {
+    const cwd = repo();
+    const provider = new ScriptedProvider([callTool('no-such-tool', {}, 'c1'), reply('DONE')]);
+
+    const run = await runWaypoint({ cwd, goal: 'x', provider, registry: registry() });
+
+    expect(run.outcome).toBe('success');
+    const secondCall = provider.options[1];
+    const toolMessage = secondCall?.history?.find((message) => message.role === 'tool');
+    expect(toolMessage).toMatchObject({ toolCallId: 'c1', content: 'ERROR: Unknown tool: no-such-tool' });
+    expect(existsSync(join(cwd, 'a.txt'))).toBe(false);
+  });
+});
