@@ -293,6 +293,10 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       `Author a task for direction "${direction.id}": ${direction.aspiration}` +
       (direction.hint ? ` — ${direction.hint}` : '') +
       ` — because ${direction.rationale} (evidence: ${direction.evidence}). Use the task id "${direction.id}".`;
+    // An authoring waypoint is a guest in the repo: it starts from a clean
+    // tree (so its lazy checkpoint cannot bake leftovers into history) and
+    // everything it writes except the frozen task is discarded afterwards.
+    await restoreTree(cwd);
     await runWaypoint({
       cwd,
       goal,
@@ -306,20 +310,16 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     const known = new Set([...options.tasks.map((task) => task.id), ...ledger.map((entry) => entry.id)]);
     const { tasks: written } = await loadAuthoredTasks(cwd);
     const fresh = written.filter((task) => !known.has(task.id));
-    const existingIds = [...known, ...written.map((task) => task.id)];
     const passing = before.summary.results.filter((result) => result.passed).map((result) => result.id);
     const failure = (reason: string) => abandonAuthoring(reason);
     if (fresh.length !== 1) return failure(`expected exactly one new task file, found ${fresh.length}`);
     const raw = await readTaskRaw(cwd, fresh[0]!.id);
     const validation = validateAuthoredTask(raw, { existingIds: [...known], passingTaskIds: passing });
-    void existingIds;
     if (!validation.ok) {
-      await removeAuthored(cwd, fresh.map((task) => task.id));
       return failure(`task ${fresh[0]!.id} is invalid: ${validation.problems.join('; ')}`);
     }
     const preCheck = await runTaskInRepo(cwd, validation.data.id, taskCommand);
     if (preCheck.passed) {
-      await removeAuthored(cwd, [validation.data.id]);
       return failure(`task ${validation.data.id} already passes: the capability exists, not a direction`);
     }
     const frozen = await readAuthoredTaskFile(cwd, validation.data.id);
@@ -340,9 +340,15 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
 
     async function abandonAuthoring(reason: string): Promise<void> {
       lastFailed = true;
+      await restoreTree(cwd);
+      await recordLesson(options.lessonsPath, {
+        goal: `Author a task for direction "${direction.id}"`,
+        verdict: 'failure',
+        kind: 'failed',
+        detail: `authoring attempt ${attempts} failed: ${reason}`,
+      });
       const status = attempts >= MAX_AUTHORING_ATTEMPTS ? 'abandoned' : 'open';
       await setDirection(direction.id, status);
-      void reason;
     }
   }
 
@@ -436,6 +442,11 @@ async function commitTask(cwd: string, id: string, direction: string, sha: strin
     cwd,
   });
   // Anything else the authoring waypoint left behind goes: the task is the only artifact.
+  await restoreTree(cwd);
+}
+
+/** Back to HEAD, nothing untracked: the only state a cycle may hand to the next one. */
+async function restoreTree(cwd: string): Promise<void> {
   await execFileNoThrow('git', ['reset', '--hard', 'HEAD'], { cwd });
   await execFileNoThrow('git', ['clean', '-fdq'], { cwd });
 }

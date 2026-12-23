@@ -330,7 +330,11 @@ describe('runSelfImprovementLoop — self-determined direction', () => {
 
   it('abandons a direction whose task already passes: that is not a direction', async () => {
     const f = directionFixture();
+    // The authoring cycle restores the tree to HEAD before it starts, so the
+    // always-passing pre-check must be part of HEAD, not an uncommitted edit.
     writeFileSync(join(f.cwd, 'task.mjs'), TASK_V3(true));
+    gitIn(f.cwd, 'add', '-A');
+    gitIn(f.cwd, 'commit', '-q', '-m', 'pre-check always passes');
     const provider = new ScriptedProvider([
       reply(DREAM_REPO_MAP),
       callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: REPO_MAP_TASK }),

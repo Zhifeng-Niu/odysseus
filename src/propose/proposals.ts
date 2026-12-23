@@ -33,6 +33,7 @@ export interface ProposalInputs {
 }
 
 const RETRY_PREFIX = 'Retry: ';
+const AUTHORING_GOAL_PREFIX = 'Author a task for direction';
 const MAX_RETRIES_PER_GOAL = 2;
 
 /**
@@ -85,6 +86,10 @@ export function generateProposals(inputs: ProposalInputs): Proposal[] {
 
   const retries = inputs.lessons
     .filter((lesson) => lesson.kind === 'failed' && !lesson.goal.startsWith(RETRY_PREFIX))
+    // Authoring failures belong to the direction loop, which retries the
+    // direction itself; as a lesson-retry they would re-run "Author a task"
+    // as an implementation cycle, which can only fail.
+    .filter((lesson) => !lesson.goal.startsWith(AUTHORING_GOAL_PREFIX))
     .filter((lesson) => !hasImproved(inputs.curve, lesson.goal))
     .filter((lesson) => !(inputs.passingIds ?? []).some((id) => lesson.goal.includes(`"${id}"`)))
     .filter((lesson) => retryCount(inputs.curve, lesson.goal) < MAX_RETRIES_PER_GOAL)
