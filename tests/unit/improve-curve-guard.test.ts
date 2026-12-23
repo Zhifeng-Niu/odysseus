@@ -15,14 +15,16 @@ afterEach(() => {
 });
 
 function entry(overrides: Partial<CurveEntry>): CurveEntry {
-  return { ts: '2026-12-23T00:00:00.000Z', proposal: 'p', verdict: 'improved', fitnessBefore: 7.5, fitnessAfter: 8, delta: 0.5, ...overrides };
+  return { ts: '2026-12-23T00:00:00.000Z', proposal: 'p', verdict: 'improved', fitnessBefore: 7.5, ...overrides };
 }
+
+const up = (delta: number): CurveEntry => entry({ fitnessAfter: 7.5 + delta, delta });
 
 describe('rsi-curve', () => {
   it('appends entries as JSONL and reads them back in order', async () => {
     const path = join(dir, 'rsi-curve.jsonl');
 
-    await appendCurveEntry(path, entry({ proposal: 'first', delta: 0.5 }));
+    await appendCurveEntry(path, entry({ proposal: 'first', fitnessAfter: 8, delta: 0.5 }));
     await appendCurveEntry(path, entry({ proposal: 'second', delta: -0.25, verdict: 'worse' }));
 
     const curve = await readCurve(path);
@@ -40,12 +42,12 @@ describe('rsi-curve', () => {
 
   it('summarizes verdict counts, net delta and the longest improving streak', () => {
     const summary = curveSummary([
-      entry({ verdict: 'improved', delta: 0.5 }),
-      entry({ verdict: 'improved', delta: 0.25 }),
+      up(0.5),
+      up(0.25),
       entry({ verdict: 'neutral', delta: 0 }),
-      entry({ verdict: 'improved', delta: 0.5 }),
-      entry({ verdict: 'improved', delta: 0.5 }),
-      entry({ verdict: 'improved', delta: 0.5 }),
+      up(0.5),
+      up(0.5),
+      up(0.5),
       entry({ verdict: 'worse', delta: -1 }),
       entry({ verdict: 'control-plane-rejected' }),
       entry({ verdict: 'failure' }),
@@ -65,13 +67,13 @@ describe('rsi-curve', () => {
 
   it('keeps the first improving run in bestStreak when it is the longest', () => {
     const summary = curveSummary([
-      entry({ verdict: 'improved', delta: 0.5 }),
-      entry({ verdict: 'improved', delta: 0.5 }),
-      entry({ verdict: 'improved', delta: 0.5 }),
-      entry({ verdict: 'improved', delta: 0.5 }),
-      entry({ verdict: 'improved', delta: 0.5 }),
+      up(0.5),
+      up(0.5),
+      up(0.5),
+      up(0.5),
+      up(0.5),
       entry({ verdict: 'worse', delta: -0.5 }),
-      entry({ verdict: 'improved', delta: 0.5 }),
+      up(0.5),
     ]);
 
     expect(summary.bestStreak).toBe(5);
