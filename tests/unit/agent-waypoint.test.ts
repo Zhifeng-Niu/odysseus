@@ -149,7 +149,7 @@ describe('runWaypoint', () => {
     expect(run.iterations).toBe(0);
   });
 
-  it('fails after max iterations of unbounded tool calling', async () => {
+  it('fails after max iterations of unbounded tool calling, even with the closing call', async () => {
     const cwd = repo();
     const toolCalls = Array.from({ length: 5 }, (_, i) => callTool('file-read', { path: 'README.md' }, `c${i}`));
     const provider = new ScriptedProvider(toolCalls);
@@ -158,8 +158,24 @@ describe('runWaypoint', () => {
 
     expect(run.outcome).toBe('failure');
     expect(run.reason).toMatch(/max iterations/i);
-    expect(run.iterations).toBe(3);
-    expect(provider.remaining).toBe(2);
+    expect(run.iterations).toBe(4);
+    expect(provider.remaining).toBe(1);
+  });
+
+  it('gets one closing call at the iteration cap: DONE there is a success the verify layers still judge', async () => {
+    const cwd = repo();
+    const provider = new ScriptedProvider([callTool('file-write', { path: 'a.txt', content: 'a' }, 'c1'), reply('DONE')]);
+
+    const run = await runWaypoint({ cwd, goal: 'add a.txt', provider, registry: registry(), maxIterations: 1 });
+
+    expect(run.outcome).toBe('success');
+    expect(run.iterations).toBe(2);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a');
+    const history = provider.options[1]?.history ?? [];
+    expect(history[history.length - 1]).toMatchObject({
+      role: 'user',
+      content: expect.stringMatching(/iteration limit/),
+    });
   });
 
   it('feeds tool errors back to the model as tool results and keeps going', async () => {

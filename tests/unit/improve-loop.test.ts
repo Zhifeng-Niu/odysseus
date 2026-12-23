@@ -109,7 +109,7 @@ describe('runSelfImprovementLoop', () => {
     expect((await loadLessons(join(scratch, 'lessons.jsonl'))).map((lesson) => lesson.kind)).toEqual(['worked', 'failed', 'worked']);
   }, 30_000);
 
-  it('stops early when no proposal is left, and stalls out instead of retrying a dead goal forever', async () => {
+  it('stops early when no proposal is left', async () => {
     const closing = fixture();
     const allClosed = await runSelfImprovementLoop({
       cwd: closing.cwd,
@@ -126,14 +126,36 @@ describe('runSelfImprovementLoop', () => {
     });
     expect(allClosed.stopped).toBe('no-proposals');
     expect(allClosed.entries).toHaveLength(1);
+  }, 30_000);
 
+  it('skips a goal that keeps failing and moves on to the next proposal instead of stalling the whole loop', async () => {
     const stuck = fixture();
+    const noise = () => [callTool('file-write', { path: 'noise.txt', content: 'x' }), reply('DONE')];
     const stalled = await runSelfImprovementLoop({
       cwd: stuck.cwd,
-      cycles: 10,
-      provider: new ScriptedProvider(
-        Array.from({ length: 6 }, () => [callTool('file-write', { path: 'noise.txt', content: 'x' }), reply('DONE')]).flat()
-      ),
+      cycles: 5,
+      provider: new ScriptedProvider(Array.from({ length: 5 }, noise).flat()),
+      registry: createDefaultRegistry(),
+      curvePath: join(stuck.scratch, 'rsi-curve.jsonl'),
+      measureCommand: ['node', 'fitness.mjs'],
+      tasks,
+      knownGapIds: ['grep', 'glob', 'note'],
+    });
+
+    expect(stalled.stopped).toBe('cycles');
+    expect(stalled.entries.map((entry) => entry.verdict)).toEqual(['neutral', 'neutral', 'neutral', 'neutral', 'neutral']);
+    // grep gets its three attempts, then the loop moves on to glob rather than stopping.
+    expect(stalled.entries.slice(0, 3).every((entry) => entry.proposal.includes('"grep"'))).toBe(true);
+    expect(stalled.entries.slice(3).every((entry) => entry.proposal.includes('"glob"'))).toBe(true);
+  }, 90_000);
+
+  it('reports stalled only once every proposal has been exhausted', async () => {
+    const stuck = fixture();
+    const noise = () => [callTool('file-write', { path: 'noise.txt', content: 'x' }), reply('DONE')];
+    const stalled = await runSelfImprovementLoop({
+      cwd: stuck.cwd,
+      cycles: 20,
+      provider: new ScriptedProvider(Array.from({ length: 9 }, noise).flat()),
       registry: createDefaultRegistry(),
       curvePath: join(stuck.scratch, 'rsi-curve.jsonl'),
       measureCommand: ['node', 'fitness.mjs'],
@@ -141,7 +163,7 @@ describe('runSelfImprovementLoop', () => {
       knownGapIds: ['grep', 'glob', 'note'],
     });
     expect(stalled.stopped).toBe('stalled');
-    expect(stalled.entries).toHaveLength(3);
-    expect(stalled.entries.every((entry) => entry.verdict === 'neutral')).toBe(true);
-  }, 60_000);
+    expect(stalled.entries).toHaveLength(9);
+    expect(new Set(stalled.entries.map((entry) => entry.proposal)).size).toBe(3);
+  }, 120_000);
 });
