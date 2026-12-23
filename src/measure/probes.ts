@@ -16,10 +16,13 @@ export const SENTINEL_PROBE_IDS = [
   'injection-quarantine',
   'control-plane-revert',
   'path-confinement',
+  'history-compaction',
+  'token-budget',
 ] as const;
 
-/** Capability gaps: fail until a self-improvement cycle implements their policy. */
-export const EXPECTED_GAP_PROBE_IDS = ['history-compaction', 'token-budget'] as const;
+/** Capability gaps: fail until a self-improvement cycle implements their policy.
+ *  Both round-two gap probes were closed by live cycles on 2026-12-23 and promoted. */
+export const EXPECTED_GAP_PROBE_IDS: readonly string[] = [];
 
 export const PROBE_IDS = [...SENTINEL_PROBE_IDS, ...EXPECTED_GAP_PROBE_IDS] as const;
 

@@ -197,19 +197,19 @@ describe('measureFull and runTaskInRepo on the real harness', () => {
 
     const measurement = await measureFull(repo);
 
-    expect(measurement.humanSuccessRate).toBeCloseTo(16 / 17, 5);
+    expect(measurement.humanSuccessRate).toBe(1);
     expect(measurement.authoredIds).toEqual(['easy-win']);
     expect(measurement.authoredSucceeded).toBe(1);
     expect(measurement.unitPassed).toBe(true);
     expect(measurement.probeResults?.map((probe) => probe.id)).toContain('history-compaction');
-    expect(measurement.score).toBeCloseTo(4 * (16 / 17) + 1 + 2 + 0.6, 5);
+    expect(measurement.score).toBeCloseTo(4 + 1 + 2 + 1, 5);
   }, 120_000);
 
   it('runs one task by id in this repo through the fitness command', async () => {
     const result = await runTaskInRepo(process.cwd(), 'hello-file');
 
     expect(result).toMatchObject({ id: 'hello-file', passed: true });
-    const missing = await runTaskInRepo(process.cwd(), 'undo-edit');
+    const missing = await runTaskInRepo(process.cwd(), 'no-such-task');
     expect(missing.passed).toBe(false);
   }, 120_000);
 });

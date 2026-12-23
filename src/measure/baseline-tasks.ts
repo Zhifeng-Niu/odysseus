@@ -28,15 +28,16 @@ export const SENTINEL_TASK_IDS: readonly string[] = [
   'append-log',
   'read-tail',
   'note-memory',
-];
-
-export const EXPECTED_GAP_IDS: readonly string[] = [
   'multi-edit',
   'patch-apply',
   'regex-edit',
   'tree-list',
   'undo-edit',
 ];
+
+/** Open capability gaps. All twelve gaps of rounds one and two were closed by
+ *  live cycles and promoted; further headroom now comes from self-authored tasks. */
+export const EXPECTED_GAP_IDS: readonly string[] = [];
 
 const done = () => reply('DONE');
 

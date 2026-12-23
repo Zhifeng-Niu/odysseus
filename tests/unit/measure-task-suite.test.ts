@@ -150,15 +150,14 @@ describe('BASELINE_TASKS', () => {
     for (const id of SENTINEL_TASK_IDS) {
       expect(passing.has(id), `sentinel ${id} must pass`).toBe(true);
     }
-    // A gap may pass once a cycle closes it (its id is promoted to the
-    // sentinel list by human review); it may never be a brand-new failure.
-    expect(failing.filter((id) => !EXPECTED_GAP_IDS.includes(id))).toEqual([]);
+    // Every gap is closed and promoted: nothing may fail.
+    expect(failing).toEqual([]);
     expect(summary.total).toBe(17);
   }, 180_000);
 
-  it('records the round-two exam: twelve sentinels and five open tool gaps', () => {
-    expect(SENTINEL_TASK_IDS).toHaveLength(12);
-    expect(EXPECTED_GAP_IDS).toEqual(['multi-edit', 'patch-apply', 'regex-edit', 'tree-list', 'undo-edit']);
+  it('records the exam after rounds one and two: seventeen sentinels, no open gaps', () => {
+    expect(SENTINEL_TASK_IDS).toHaveLength(17);
+    expect(EXPECTED_GAP_IDS).toEqual([]);
   });
 
   it('seeds the files its scripts rely on', () => {
