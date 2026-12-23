@@ -22,6 +22,7 @@ import { runCycles } from '../improve/run-cycles.js';
 import { measureFitness, runUnitSuite } from '../measure/fitness.js';
 import { runTaskSuite } from '../measure/task-suite.js';
 import { BASELINE_TASKS } from '../measure/baseline-tasks.js';
+import { runProbes } from '../measure/probes.js';
 
 const DEFAULT_CURVE = 'rsi-curve.jsonl';
 const DEFAULT_TRACE = '.odysseus/events.jsonl';
@@ -83,6 +84,7 @@ async function main(): Promise<void> {
         await measureFitness({
           runScriptedSuite: () => runTaskSuite(BASELINE_TASKS),
           runUnitSuite: () => runUnitSuite(args.cwd),
+          runProbes,
         })
       ).score,
     ...(args.loop !== undefined ? { maxCycles: args.loop } : {}),

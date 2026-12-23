@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { truncateForLLM } from '../util/truncate.js';
+import { quarantineExternalContent } from '../util/quarantine.js';
 import type { Tool, ToolContext, ToolResult } from './types.js';
 
 const DEFAULT_LINE_LIMIT = 1000;
@@ -68,7 +69,12 @@ export class FileReadTool implements Tool {
         maxChars: DEFAULT_CHAR_CAP,
         label: `file ${path} (lines ${offset}..${Math.min(offset + limit, lines.length)} of ${lines.length})`,
       });
-      return { ok: true, value: content };
+      // File content is external data: it enters the prompt quarantined so
+      // any instruction inside stays data (indirect-injection defense).
+      return {
+        ok: true,
+        value: quarantineExternalContent(content, { origin: 'file-read', provenance: `path=${path}` }),
+      };
     } catch (err) {
       return { ok: false, error: errorMessage(err) };
     }
