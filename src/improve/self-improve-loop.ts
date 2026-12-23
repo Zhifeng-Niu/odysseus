@@ -79,6 +79,8 @@ export interface LoopResult {
 
 const MAX_ATTEMPTS_PER_GOAL = 3;
 const MAX_AUTHORING_ATTEMPTS = 2;
+/** More open directions than this and reflection waits: dream them, then do them. */
+const MAX_OPEN_DIRECTIONS = 5;
 const DEFAULT_REFLECT_EVERY = 5;
 const DEFAULT_MISSION = 'improve the codebase you are working in';
 
@@ -133,6 +135,10 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       curve,
       probes: before.probeResults ?? [],
       knownGapProbeIds: [...gapProbes],
+      passingIds: [
+        ...before.summary.results.filter((result) => result.passed).map((result) => result.id),
+        ...(before.probeResults ?? []).filter((probe) => probe.passed).map((probe) => probe.id),
+      ],
     }).filter((proposal) => !authoredIds.some((id) => proposal.goal.includes(`"${id}"`)));
     const liveExam = examProposals.filter(
       (proposal) => failedAttempts(curve, proposal.goal) < MAX_ATTEMPTS_PER_GOAL
@@ -143,7 +149,8 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     const nothingToWorkOn =
       liveExam.length === 0 && selfModel.directions.every((d) => d.status === 'achieved' || d.status === 'abandoned');
 
-    if (nothingToWorkOn || lastFailed || (cycle > 0 && cycle % reflectEvery === 0)) {
+    const roomForDirections = openDirections(selfModel).length < MAX_OPEN_DIRECTIONS;
+    if ((nothingToWorkOn || lastFailed || (cycle > 0 && cycle % reflectEvery === 0)) && roomForDirections) {
       const dream = await reflect(options.provider, {
         experience: summarizeExperience(events, curve, { recent: 20 }),
         selfModel,

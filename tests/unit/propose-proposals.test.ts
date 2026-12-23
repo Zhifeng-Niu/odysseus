@@ -207,7 +207,7 @@ describe('generateProposals — stale retries', () => {
       passingIds: ['history-compaction', 'grep-search'],
     });
 
-    expect(proposals.map((proposal) => proposal.id)).toEqual(['lesson:']);
+    expect(proposals.map((proposal) => proposal.id)).toEqual([expect.stringMatching(/^lesson:/)]);
     expect(proposals[0]?.goal).toMatch(/Retry: Make the baseline task "tree-list" pass/);
   });
 });

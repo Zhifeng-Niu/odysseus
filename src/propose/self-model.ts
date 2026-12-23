@@ -199,7 +199,11 @@ function renderDirection(direction: Direction): string {
   return `- ${segments.join(SEGMENT_SEPARATOR)}`;
 }
 
+const MAX_LIST_LENGTH = 8;
+
 function addUnique(model: SelfModel, key: 'weaknesses' | 'uncertainties', text: string): SelfModel {
   if (text.trim().length === 0 || model[key].includes(text)) return model;
-  return { ...model, [key]: [...model[key], text] };
+  // A list the model can actually read beats a complete one: oldest drop first.
+  const next = [...model[key], text];
+  return { ...model, [key]: next.length > MAX_LIST_LENGTH ? next.slice(-MAX_LIST_LENGTH) : next };
 }

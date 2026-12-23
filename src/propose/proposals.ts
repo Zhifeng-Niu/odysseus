@@ -28,6 +28,8 @@ export interface ProposalInputs {
   probes?: readonly { id: string; passed: boolean; reason: string }[];
   /** Probe ids that are known headroom; a failing probe outside them is a regression. */
   knownGapProbeIds?: readonly string[];
+  /** Task and probe ids that pass right now: an old lesson about them is history, not a retry. */
+  passingIds?: readonly string[];
 }
 
 const RETRY_PREFIX = 'Retry: ';
@@ -84,6 +86,7 @@ export function generateProposals(inputs: ProposalInputs): Proposal[] {
   const retries = inputs.lessons
     .filter((lesson) => lesson.kind === 'failed' && !lesson.goal.startsWith(RETRY_PREFIX))
     .filter((lesson) => !hasImproved(inputs.curve, lesson.goal))
+    .filter((lesson) => !(inputs.passingIds ?? []).some((id) => lesson.goal.includes(`"${id}"`)))
     .filter((lesson) => retryCount(inputs.curve, lesson.goal) < MAX_RETRIES_PER_GOAL)
     .map((lesson): Proposal => ({
       id: `lesson:${shortHash(`${lesson.goal}|${lesson.detail}`)}`,
