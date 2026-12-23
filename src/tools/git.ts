@@ -19,6 +19,10 @@ export class GitTool implements Tool {
       message: { type: 'string', description: 'commit message (operation=commit)' },
       addAll: { type: 'boolean', description: 'git add -A before commit (operation=commit)' },
       target: { type: 'string', description: 'SHA or ref (operation=diff)' },
+      unified: {
+        type: 'boolean',
+        description: 'unified content diff instead of --stat (operation=diff)',
+      },
       limit: { type: 'number', description: 'commit count (operation=log)' },
       rev: { type: 'string', description: 'revision (operation=rev-parse, default HEAD)' },
     },
@@ -97,7 +101,11 @@ export class GitTool implements Tool {
 
   private async diff(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
     const target = args.target ? String(args.target) : 'HEAD';
-    const result = await this.git(['diff', '--stat', target], ctx);
+    const unified = args.unified === true;
+    const diffArgs = ['diff', '--no-color'];
+    if (!unified) diffArgs.push('--stat');
+    diffArgs.push(target);
+    const result = await this.git(diffArgs, ctx);
     return result.exitCode === 0
       ? { ok: true, value: result.stdout }
       : { ok: false, error: `git diff failed: ${result.stderr}` };

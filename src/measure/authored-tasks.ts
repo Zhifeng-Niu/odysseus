@@ -54,6 +54,29 @@ export function toCompletion(raw: unknown): LLMCompletion | null {
   };
 }
 
+interface AuthoredArtifactAcceptance {
+  path: string;
+  contains: string | string[];
+}
+
+/**
+ * Authored tasks may list several required substrings for one file
+ * (`contains` as an array). The harness's artifact check matches a single
+ * substring per artifact entry, so expand each array into one entry per
+ * substring (an AND of the same substrings).
+ */
+function normalizeAcceptance(
+  acceptance: AuthoredTaskData['acceptance'],
+): TaskCase['acceptance'] {
+  if (!acceptance) return acceptance;
+  const artifacts = (acceptance.artifacts ?? []).map((artifact) => {
+    const contains = (artifact as AuthoredArtifactAcceptance).contains;
+    if (!Array.isArray(contains)) return artifact;
+    return contains.map((fragment) => ({ path: artifact.path, contains: fragment }));
+  });
+  return { ...acceptance, artifacts: artifacts.flat() };
+}
+
 export function taskFromData(data: AuthoredTaskData): TaskCase {
   const files = data.files ?? [];
   const steps = data.steps.map(toCompletion).filter((step): step is LLMCompletion => step !== null);
@@ -71,7 +94,7 @@ export function taskFromData(data: AuthoredTaskData): TaskCase {
         }
       : {}),
     steps: () => steps,
-    acceptance: data.acceptance,
+    acceptance: normalizeAcceptance(data.acceptance),
   };
 }
 
