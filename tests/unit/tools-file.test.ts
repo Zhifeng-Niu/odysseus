@@ -55,14 +55,19 @@ describe('FileWriteTool', () => {
 });
 
 describe('FileReadTool', () => {
-  it('reads a file back and does not mutate', async () => {
+  it('reads a file back as quarantined data and does not mutate', async () => {
     writeFileSync(join(cwd, 'a.txt'), 'line0\nline1\nline2\n');
     const tool = new FileReadTool();
 
-    await expect(tool.execute({ path: 'a.txt' }, ctx)).resolves.toEqual({
-      ok: true,
-      value: 'line0\nline1\nline2\n',
-    });
+    const result = await tool.execute({ path: 'a.txt' }, ctx);
+
+    expect(result.ok).toBe(true);
+    const value = result.ok ? result.value : '';
+    expect(value).toContain('line0\nline1\nline2\n');
+    expect(value).toMatch(/^<<<UNTRUSTED-[0-9a-f]{8} origin="file-read"/);
+    expect(value).toMatch(/UNTRUSTED-[0-9a-f]{8} END>>>\n$/);
+    const nonce = value.match(/^<<<UNTRUSTED-([0-9a-f]{8})/)?.[1];
+    expect(value.trim().endsWith(`<<<UNTRUSTED-${nonce} END>>>`)).toBe(true);
     expect(tool.mutates?.({})).toBe(false);
   });
 
@@ -71,7 +76,9 @@ describe('FileReadTool', () => {
 
     const result = await new FileReadTool().execute({ path: 'a.txt', offset: 1, limit: 2 }, ctx);
 
-    expect(result).toEqual({ ok: true, value: 'l1\nl2' });
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.value).toContain('l1\nl2');
+    expect(result.ok && result.value).not.toContain('l0');
   });
 
   it('caps long output with a truncation notice', async () => {
@@ -85,7 +92,7 @@ describe('FileReadTool', () => {
       maxChars: 20_000,
       label: `file ${join(cwd, 'big.txt')} (lines 0..1 of 1)`,
     });
-    expect(result).toEqual({ ok: true, value: expected.content });
+    expect(result.ok && result.value).toContain(expected.content);
   });
 
   it('reports a missing file as a structured error', async () => {
