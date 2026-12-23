@@ -1,78 +1,62 @@
-# Odysseus — Spike Phase
+# Odysseus — a recursive self-improvement agent
 
-A Cerebellum-driven, self-bootstrapping coding agent.
+Odysseus is an agent whose only main loop is improving itself: every gain in
+capability goes through one measured cycle and nothing survives on a promise.
 
-> This is the Spike Phase of Odysseus v2. It exists to answer one question: does Cerebellum-style checkpoint → verify → rollback produce measurable capability gains when an agent edits its own code? See [`docs/superpowers/specs/2026-07-18-odysseus-restart-design.md`](docs/superpowers/specs/2026-07-18-odysseus-restart-design.md).
-
-## 一句话部署（Quickstart）
-
-**人类**：一行命令装好（含 init 引导配置 GLM key 并 live 验证）：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Zhifeng-Niu/odysseus/main/install.sh | bash
+```
+measure (deterministic fitness) → mutate (a self-editing waypoint with
+checkpoint / verify / rollback) → guard (control plane) → keep or revert
+→ record (rsi-curve) → propose (lessons → the next change)
 ```
 
-**给任何编码 agent 的一句话**（Claude Code / OpenClaw / 任意 CLI agent 都能执行）：
+Blueprint: [`docs/superpowers/specs/2026-12-23-rsi-centered-redesign.md`](docs/superpowers/specs/2026-12-23-rsi-centered-redesign.md).
+The previous tree (voyage loop, dreamer, TUI, Ithaca) is preserved read-only on
+branch `claude/recursive-self-improvement-agent-e39c14`.
 
-> 「请部署 Odysseus（https://github.com/Zhifeng-Niu/odysseus）：clone 仓库 → npm install && npm run build → 运行 odysseus init 把我的 GLM key（我稍后提供）写进 .env 并验证，最后用一句真实任务验收它能完成。」
-
-**本地开发**：
-
-```bash
-# 1. Install deps
-npm install
-
-# 2. Configure environment（或构建后直接跑 odysseus init 引导配置）
-cp .env.example .env
-# Edit .env and add your GLM-5.2 API key from https://open.bigmodel.cn
-
-# 3. Build
-npm run build
-
-# 4. Run
-node dist/index.js add a bash tool to the tools registry
-```
-
-## Architecture
+## Layout
 
 ```
 src/
-├── agent/      Perceive → reason → act outer loop
-├── llm/        GLM-5.2 OpenAI-compatible provider
-├── tools/      File tools + git + registry
-├── cerebellum/ Waypoint, checkpoint, verify, rollback, strategy, orchestrator
-├── trace/      JSONL experiment log (spike data)
-└── util/       execFileNoThrow (shell-free subprocess)
+├── measure/   fitness, the 12-task baseline (6 sentinels + 6 capability gaps), harness probes
+├── improve/   cycle state machine, control-plane guard, rsi-curve, checkpoint/rollback, verify
+├── propose/   lessons, proposal engine
+├── agent/     waypoint runner (goal → tool loop → DONE), system prompt
+├── llm/       LLMProvider interface, GLM provider, scripted provider for tests
+├── tools/     registry, file / bash / git tools
+├── trace/     JSONL writer and recorder
+├── util/      execFileNoThrow, dotenv, truncation, quarantine
+└── scripts/   self-improve (RSI entry), fitness, acceptance
 ```
 
-## Iteration 0 Capabilities
-
-- GLM-5.2 (non-streaming + streaming)
-- 4 tools: `file-read`, `file-write`, `file-edit`, `git`
-- Minimal Cerebellum: `engineer` strategy only, `syntax` verify only
-- JSONL trace
-
-## Iteration 1+ (co-evolution)
-
-From Iteration 1 onward, the agent uses Cerebellum to extend itself. Each iteration's waypoints are recorded as JSONL — this is the spike's core data asset, aggregated into the 3-dimensional scorecard (efficacy / breakthrough / stability).
-
-## Commands
+## Use
 
 ```bash
-npm test          # Run vitest
-npm run typecheck # tsc --noEmit
-npm run build     # Compile to dist/
-npm run dev       # Run via tsx (no build step)
+npm install
+cp .env.example .env        # add ODYSSEUS_LLM_API_KEY (GLM)
+npm test                    # 168 tests, ~12s
+npx tsx src/scripts/fitness.ts            # measure this harness (prints fitness 6.5 on the seed)
 ```
 
-## Safety Perimeter
+Run self-improvement cycles against a **throwaway copy** of the repo, never a
+checkout with work you care about — a cycle's revert runs `git clean -fd`:
 
-Per design spec Section 6.1, the following require manual review:
-- `src/cerebellum/orchestrator.ts`
-- `package.json`, `tsconfig.json`, `.gitignore`
+```bash
+npx tsx src/scripts/self-improve.ts --loop 5 --cwd /path/to/throwaway   # unattended: proposes, edits, measures, keeps or reverts
+npx tsx src/scripts/self-improve.ts --goal "add a grep tool" --cwd /path/to/throwaway
+npx tsx src/scripts/acceptance.ts                                       # judges the curve against the spike claim
+```
 
-The agent may not write any `.env*` file. `git reset --hard` is restricted to SHAs created in the current session.
+The curve (`rsi-curve.jsonl`) and lessons are written next to where you run the
+command, outside the target repo.
 
-## License
+## Iron rules
 
-See [LICENSE](LICENSE).
+- **Fitness is measured in a subprocess inside the target repo**, so the code
+  being scored is the code a cycle just edited.
+- **The control plane is human-reviewed.** A diff touching the decision loop,
+  the exam (fitness, baseline tasks), the guard or the identity files is
+  reverted no matter how good the score looks; the protected list only grows.
+- **Kept means committed and learned.** An improvement whose lesson cannot be
+  recorded is reverted.
+- Every subprocess goes through `execFileNoThrow`; every LLM call through
+  `LLMProvider`; configuration is env-only.
