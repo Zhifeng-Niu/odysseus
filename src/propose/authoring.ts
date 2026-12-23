@@ -12,11 +12,13 @@ import { AUTHORED_TASKS_DIR, authoredTaskPath, toCompletion, type AuthoredTaskDa
 export const AUTHORING_RULES = `You are authoring ONE task that verifies ONE capability you do not have yet.
 Write it as JSON to ${AUTHORED_TASKS_DIR}/<id>.task.json with this shape:
 {"id":"kebab-case-id","direction":"<the direction id>","goal":"one sentence a capable agent could act on",
+ "capability":"the tool or parameter the steps use that does not exist yet, in one line",
  "files":[{"path":"...","content":"..."}],               // optional: what the task pre-arranges
  "steps":[{"toolCalls":[{"id":"c1","type":"function","function":{"name":"<tool>","arguments":"{...\}"}}]},{"content":"DONE"}],
  "acceptance":{"artifacts":[{"path":"...","contains":"..."}]}}
 Rules:
-- The task MUST FAIL on the current harness: it must use a tool, parameter or behavior that does not exist yet. Never author a task you can already pass.
+- The task MUST FAIL on the current harness: it must use a tool, parameter or behavior that does not exist yet. Never author a task you can already pass. Name that missing thing in "capability".
+- The task is a scripted test of a HARNESS capability: a later run implements the tool or parameter so the script can be replayed. Keep the goal about the capability, not about a one-off job.
 - Acceptance must check CONTENT: a file artifact with a "contains", or a tool result with outputContains/outputExcludes. A bare "the tool was called" is hollow and rejected.
 - The scripted steps are how a capable agent would use the capability; keep them short (2-4 steps) and deterministic.
 - Pre-arrange files with "files" when the capability needs an input; do not rely on repository content.

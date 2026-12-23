@@ -11,10 +11,10 @@ import { runWaypoint } from '../agent/waypoint.js';
 import { execFileNoThrow } from '../util/exec.js';
 import { DEFAULT_MEASURE_COMMAND, measureInRepo, runTaskInRepo } from '../measure/measure-in-repo.js';
 import type { FitnessMeasurement } from '../measure/fitness-script.js';
-import { authoredTaskPath, loadAuthoredTasks } from '../measure/authored-tasks.js';
+import { authoredTaskPath, loadAuthoredTasks, type AuthoredTaskData } from '../measure/authored-tasks.js';
 import type { TaskCase } from '../measure/task-suite.js';
 import { generateProposals, type Proposal } from '../propose/proposals.js';
-import { loadLessons } from '../propose/lessons.js';
+import { loadLessons, recordLesson } from '../propose/lessons.js';
 import { summarizeExperience } from '../propose/experience.js';
 import { applyDream, reflect } from '../propose/dreamer.js';
 import {
@@ -230,9 +230,10 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       return;
     }
     let measureCalls = 0;
+    let after: FitnessMeasurement | undefined;
     const [entry] = await runCycles({
       cwd,
-      goals: [`Make the authored task "${taskId}" pass: ${taskFile.data.goal}`],
+      goals: [implementationGoal(taskId, taskFile.data)],
       provider: options.provider,
       registry: options.registry,
       curvePath: options.curvePath,
@@ -249,7 +250,9 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
             },
       measure: async () => {
         measureCalls += 1;
-        return measureCalls === 1 ? before : measure();
+        if (measureCalls === 1) return before;
+        after = await measure();
+        return after;
       },
       trace,
       mission: missionWith(selfModel),
@@ -258,6 +261,16 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     if (entry) entries.push(entry);
     const kept = entry?.verdict === 'improved';
     lastFailed = !kept;
+    if (!kept) {
+      // A retry must learn WHY the task still fails, not just "delta 0".
+      const reason = after?.summary.results.find((result) => result.id === taskId)?.reason;
+      await recordLesson(options.lessonsPath, {
+        goal: `Make the authored task "${taskId}" pass`,
+        verdict: 'failure',
+        kind: 'failed',
+        detail: `authored task still fails after the change: ${reason ?? 'no result'}`,
+      });
+    }
     const attempts = curveCount(entries, frozen.sha256);
     await appendLedger(ledgerPath, {
       ...frozen,
@@ -341,6 +354,23 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     const current = await loadSelfModel(selfModelPath);
     await saveSelfModel(selfModelPath, withDirectionStatus(current, id, status, patch));
   }
+}
+
+/**
+ * The implementing waypoint must change the harness, not perform the task.
+ * Seen live: without this contract spelled out, the model did the task's own
+ * edits on the repo three times, each "succeeding" while the scripted task
+ * kept failing for want of the capability.
+ */
+function implementationGoal(taskId: string, task: AuthoredTaskData): string {
+  return [
+    `Make the authored task "${taskId}" pass.`,
+    'This task is a scripted test of the HARNESS, not a job to perform: a scripted provider replays its steps (tool calls with exact arguments) and its acceptance checks the results.',
+    'Do NOT perform the edits yourself on this repository. Make the harness able to run the script: add or extend the tool or parameter the steps use, with unit tests, and register new tools in src/tools/default-registry.ts.',
+    `Missing capability: ${task.capability ?? '(read the steps: the tool or parameter that errors today)'}`,
+    `Task definition: ${JSON.stringify(task)}`,
+    `Check with: npx tsx src/scripts/fitness.ts --task ${taskId}  (prints {"id","passed","reason"}; passed must become true)`,
+  ].join('\n');
 }
 
 function verifiedCapabilities(before: FitnessMeasurement): string[] {

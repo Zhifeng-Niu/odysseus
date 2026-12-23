@@ -15,6 +15,8 @@ export interface AuthoredTaskData {
   id: string;
   direction?: string;
   goal: string;
+  /** One line: the tool or parameter the steps use that does not exist yet. */
+  capability?: string;
   files?: readonly { path: string; content: string }[];
   steps: readonly LLMCompletion[];
   acceptance: TaskCase['acceptance'];

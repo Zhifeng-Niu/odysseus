@@ -310,7 +310,8 @@ describe('runSelfImprovementLoop — self-determined direction', () => {
     expect(result.entries).toHaveLength(1);
     expect(result.entries[0]).toMatchObject({ verdict: 'improved', origin: 'direction', delta: 1, fitnessBefore: 7, fitnessAfter: 8 });
     expect(result.entries[0]?.taskSha).toMatch(/^[0-9a-f]{64}$/);
-    expect(result.entries[0]?.proposal).toMatch(/^Make the authored task "repo-map" pass: /);
+    expect(result.entries[0]?.proposal).toMatch(/^Make the authored task "repo-map" pass\.\nThis task is a scripted test of the HARNESS/);
+    expect(result.entries[0]?.proposal).toContain('Check with: npx tsx src/scripts/fitness.ts --task repo-map');
 
     const ledger = await readLedger(join(f.scratch, 'authored-ledger.jsonl'));
     expect(ledger.map((entry) => [entry.status, entry.preCheck])).toEqual([['registered', 'fail'], ['achieved', 'fail']]);
