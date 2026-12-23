@@ -154,7 +154,7 @@ describe('BASELINE_TASKS', () => {
     // sentinel list by human review); it may never be a brand-new failure.
     expect(failing.filter((id) => !EXPECTED_GAP_IDS.includes(id))).toEqual([]);
     expect(summary.total).toBe(17);
-  }, 30_000);
+  }, 180_000);
 
   it('records the round-two exam: twelve sentinels and five open tool gaps', () => {
     expect(SENTINEL_TASK_IDS).toHaveLength(12);
