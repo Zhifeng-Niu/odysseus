@@ -1,0 +1,136 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FileEditTool, FileReadTool, FileWriteTool } from '../../src/tools/file.js';
+import { truncateForLLM } from '../../src/util/truncate.js';
+import type { ToolContext } from '../../src/tools/types.js';
+
+let cwd: string;
+let ctx: ToolContext;
+
+beforeEach(() => {
+  cwd = mkdtempSync(join(tmpdir(), 'odysseus-files-'));
+  ctx = { cwd };
+});
+afterEach(() => {
+  rmSync(cwd, { recursive: true, force: true });
+});
+
+describe('FileWriteTool', () => {
+  it('writes content and creates parent directories', async () => {
+    const result = await new FileWriteTool().execute(
+      { path: 'src/deep/new.txt', content: 'hello' },
+      ctx
+    );
+
+    expect(result).toEqual({ ok: true, value: `wrote 5 bytes to ${join(cwd, 'src/deep/new.txt')}` });
+    expect(readFileSync(join(cwd, 'src/deep/new.txt'), 'utf8')).toBe('hello');
+  });
+
+  it('resolves relative paths against the agent cwd, not the process cwd', async () => {
+    await new FileWriteTool().execute({ path: 'local.txt', content: 'x' }, ctx);
+
+    expect(readFileSync(join(cwd, 'local.txt'), 'utf8')).toBe('x');
+  });
+
+  it('rejects paths that resolve outside the agent cwd', async () => {
+    const escape = await new FileWriteTool().execute({ path: '../escape.txt', content: 'x' }, ctx);
+    const absolute = await new FileWriteTool().execute(
+      { path: resolve(cwd, '..', 'elsewhere.txt'), content: 'x' },
+      ctx
+    );
+
+    expect(escape.ok).toBe(false);
+    expect(escape.ok === false && escape.error).toMatch(/outside|escapes/);
+    expect(absolute.ok).toBe(false);
+  });
+
+  it('requires a path', async () => {
+    await expect(new FileWriteTool().execute({ content: 'x' }, ctx)).resolves.toEqual({
+      ok: false,
+      error: 'path required',
+    });
+  });
+});
+
+describe('FileReadTool', () => {
+  it('reads a file back and does not mutate', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'line0\nline1\nline2\n');
+    const tool = new FileReadTool();
+
+    await expect(tool.execute({ path: 'a.txt' }, ctx)).resolves.toEqual({
+      ok: true,
+      value: 'line0\nline1\nline2\n',
+    });
+    expect(tool.mutates?.({})).toBe(false);
+  });
+
+  it('paginates with offset and limit', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'l0\nl1\nl2\nl3\n');
+
+    const result = await new FileReadTool().execute({ path: 'a.txt', offset: 1, limit: 2 }, ctx);
+
+    expect(result).toEqual({ ok: true, value: 'l1\nl2' });
+  });
+
+  it('caps long output with a truncation notice', async () => {
+    const big = 'x'.repeat(25_000);
+    writeFileSync(join(cwd, 'big.txt'), big);
+
+    const result = await new FileReadTool().execute({ path: 'big.txt' }, ctx);
+
+    expect(result.ok).toBe(true);
+    const expected = truncateForLLM(big, {
+      maxChars: 20_000,
+      label: `file ${join(cwd, 'big.txt')} (lines 0..1 of 1)`,
+    });
+    expect(result).toEqual({ ok: true, value: expected.content });
+  });
+
+  it('reports a missing file as a structured error', async () => {
+    const result = await new FileReadTool().execute({ path: 'nope.txt' }, ctx);
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toMatch(/ENOENT/);
+  });
+});
+
+describe('FileEditTool', () => {
+  it('replaces the single occurrence of oldString', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'alpha beta gamma\n');
+    writeFileSync(join(cwd, 'a.txt'), 'alpha beta gamma\n'.repeat(1));
+
+    const result = await new FileEditTool().execute(
+      { path: 'a.txt', oldString: 'beta', newString: 'BETA' },
+      ctx
+    );
+
+    expect(result).toEqual({ ok: true, value: `edited ${join(cwd, 'a.txt')}` });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('alpha BETA gamma\n');
+  });
+
+  it('errors when oldString is not found', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'nothing here\n');
+
+    const result = await new FileEditTool().execute(
+      { path: 'a.txt', oldString: 'beta', newString: 'x' },
+      ctx
+    );
+
+    expect(result).toEqual({ ok: false, error: `oldString not found in ${join(cwd, 'a.txt')}` });
+  });
+
+  it('errors when oldString matches more than once', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'a b a b\n');
+
+    const result = await new FileEditTool().execute(
+      { path: 'a.txt', oldString: 'a', newString: 'x' },
+      ctx
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toMatch(/2 matches/);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a b a b\n');
+  });
+});
