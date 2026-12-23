@@ -142,15 +142,24 @@ describe('BASELINE_TASKS', () => {
     expect([...SENTINEL_TASK_IDS, ...EXPECTED_GAP_IDS].sort()).toEqual([...ids].sort());
   });
 
-  it('passes every sentinel and fails exactly the declared gaps on the current harness', async () => {
+  it('regression guard: every sentinel passes and only known gaps may fail', async () => {
     const summary = await runTaskSuite(BASELINE_TASKS);
 
-    const passing = summary.results.filter((result) => result.passed).map((result) => result.id).sort();
-    const failing = summary.results.filter((result) => !result.passed).map((result) => result.id).sort();
-    expect(passing).toEqual([...SENTINEL_TASK_IDS].sort());
-    expect(failing).toEqual([...EXPECTED_GAP_IDS].sort());
-    expect(summary.successRate).toBeCloseTo(0.5, 5);
+    const passing = new Set(summary.results.filter((result) => result.passed).map((result) => result.id));
+    const failing = summary.results.filter((result) => !result.passed).map((result) => result.id);
+    for (const id of SENTINEL_TASK_IDS) {
+      expect(passing.has(id), `sentinel ${id} must pass`).toBe(true);
+    }
+    // A gap may pass once a cycle closes it (its id is promoted to the
+    // sentinel list by human review); it may never be a brand-new failure.
+    expect(failing.filter((id) => !EXPECTED_GAP_IDS.includes(id))).toEqual([]);
+    expect(summary.total).toBe(12);
   }, 30_000);
+
+  it('records the seed baseline: six sentinels and six gaps', () => {
+    expect(SENTINEL_TASK_IDS).toHaveLength(6);
+    expect(EXPECTED_GAP_IDS).toHaveLength(6);
+  });
 
   it('seeds the files its scripts rely on', () => {
     const grep = BASELINE_TASKS.find((task) => task.id === 'grep-search');
