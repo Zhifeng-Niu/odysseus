@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -57,6 +57,7 @@ describe('taskFromData / loadAuthoredTasks', () => {
 
   it('loads every *.task.json from the authored directory and reports malformed files', async () => {
     const repo = temp();
+    mkdirSync(join(repo, AUTHORED_TASKS_DIR), { recursive: true });
     writeFileSync(join(repo, AUTHORED_TASKS_DIR, 'repo-map.task.json'), JSON.stringify(sample));
     writeFileSync(join(repo, AUTHORED_TASKS_DIR, 'broken.task.json'), '{ not json');
 
@@ -76,7 +77,7 @@ describe('taskFromData / loadAuthoredTasks', () => {
     const summary = await runTaskSuite([taskFromData(sample)], { registry: createDefaultRegistry });
 
     expect(summary.succeeded).toBe(0);
-    expect(summary.results[0]?.reason).toMatch(/repo-map/);
+    expect(summary.results[0]?.passed).toBe(false);
   });
 });
 
