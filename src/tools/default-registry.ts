@@ -5,6 +5,7 @@ import { GitTool } from './git.js';
 import { PatchTool } from './patch.js';
 import { GrepTool } from './grep.js';
 import { GlobTool } from './glob.js';
+import { TreeTool } from './tree.js';
 import { NoteTool } from './note.js';
 
 /** The agent's full toolset. New tools register here to become part of fitness. */
@@ -20,6 +21,7 @@ export function createDefaultRegistry(): ToolRegistry {
   registry.register(new GitTool());
   registry.register(new GrepTool());
   registry.register(new GlobTool());
+  registry.register(new TreeTool());
   registry.register(new NoteTool());
   return registry;
 }
