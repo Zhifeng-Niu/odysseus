@@ -4,6 +4,7 @@ import { verifyWaypoint, type AcceptanceSpec } from './verify.js';
 import { runSelfImprovementCycle } from './self-improve-core.js';
 import { rollbackTo } from './rollback.js';
 import { appendCurveEntry, type CurveEntry, type ProposalSource } from './rsi-curve.js';
+import { lessonFromCycle, lessonLines, loadLessons, recordLesson } from '../propose/lessons.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { TraceRecorder } from '../trace/recorder.js';
 import { execFileNoThrow, type ExecResult } from '../util/exec.js';
@@ -36,6 +37,8 @@ export interface RunCyclesOptions {
   registry: ToolRegistry;
   /** Outside `cwd`: a revert must never delete the curve, a checkpoint must never commit it. */
   curvePath: string;
+  /** When set, every cycle writes a lesson here and later cycles read them into the prompt. */
+  lessonsPath?: string;
   measure(): Promise<number>;
   acceptance?(goal: string): AcceptanceSpec | undefined;
   trace?: TraceRecorder;
@@ -70,6 +73,9 @@ async function runOneCycle(goal: string, options: RunCyclesOptions): Promise<Cur
     goal,
     {
       runWaypoint: async (waypointGoal) => {
+        const lessons = options.lessonsPath
+          ? lessonLines(await loadLessons(options.lessonsPath))
+          : [];
         const run = await runWaypoint({
           cwd,
           goal: waypointGoal,
@@ -77,6 +83,7 @@ async function runOneCycle(goal: string, options: RunCyclesOptions): Promise<Cur
           registry: options.registry,
           ...traceOption,
           ...(options.mission !== undefined ? { mission: options.mission } : {}),
+          ...(lessons.length > 0 ? { lessons } : {}),
         });
         const acceptance = options.acceptance?.(waypointGoal);
         const report = await verifyWaypoint(
@@ -126,6 +133,7 @@ async function runOneCycle(goal: string, options: RunCyclesOptions): Promise<Cur
     source: options.source ?? 'human',
   };
   await appendCurveEntry(options.curvePath, entry);
+  if (options.lessonsPath) await recordLesson(options.lessonsPath, lessonFromCycle(entry));
   return entry;
 }
 

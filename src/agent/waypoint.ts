@@ -13,6 +13,8 @@ export interface WaypointOptions {
   registry: ToolRegistry;
   trace?: TraceRecorder;
   mission?: string;
+  /** Recent lessons as "goal: what happened" lines, oldest first. */
+  lessons?: readonly string[];
   maxIterations?: number;
 }
 
@@ -47,6 +49,7 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
   const systemPrompt = buildSystemPrompt({
     mission: options.mission ?? DEFAULT_MISSION,
     tools: specs.map((spec) => spec.function.name),
+    lessons: options.lessons ?? [],
   });
 
   const history: ChatMessage[] = [];
