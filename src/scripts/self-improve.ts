@@ -16,6 +16,7 @@
  * it. `--cwd` must never point at a checkout with uncommitted work you care
  * about — use a throwaway copy of the repo.
  */
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { loadDotenv } from '../util/dotenv.js';
 import { loadConfig } from '../config.js';
@@ -77,6 +78,14 @@ function parseArgs(argv: readonly string[]): CliArgs {
   return { goals, loop, cwd, curvePath, tracePath, maxIterations };
 }
 
+function readIdentityContract(cwd: string): string | undefined {
+  try {
+    return readFileSync(resolve(cwd, 'identity', 'contract.md'), 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
 function usage(): never {
   console.error(
     'Usage: self-improve [--goal "<proposal>" ...] [--loop N] [--cwd <repo>] [--curve <path>] ' +
@@ -101,6 +110,7 @@ async function main(): Promise<void> {
   const trace = args.tracePath ? createTraceRecorder(args.tracePath) : undefined;
   const registry = createDefaultRegistry();
   const mission = MISSION;
+  const identityContract = readIdentityContract(args.cwd);
 
   let entries: readonly CurveEntry[];
   if (args.goals.length > 0) {
@@ -131,6 +141,11 @@ async function main(): Promise<void> {
       tasks: BASELINE_TASKS,
       knownGapIds: EXPECTED_GAP_IDS,
       knownGapProbeIds: EXPECTED_GAP_PROBE_IDS,
+      // The self-model and the authored-task ledger live next to the curve,
+      // outside the target repo, so no revert can touch them.
+      selfModelPath: resolve(args.curvePath, '..', 'self-model.md'),
+      ledgerPath: resolve(args.curvePath, '..', 'authored-ledger.jsonl'),
+      ...(identityContract ? { identityContract } : {}),
     });
     entries = result.entries;
     console.log(`loop stopped: ${result.stopped}`);

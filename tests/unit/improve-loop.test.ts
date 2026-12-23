@@ -7,6 +7,9 @@ import { runSelfImprovementLoop } from '../../src/improve/self-improve-loop.js';
 import { MeasureError, measureInRepo, runTaskInRepo } from '../../src/measure/measure-in-repo.js';
 import { measureFull } from '../../src/measure/fitness-script.js';
 import { loadLessons } from '../../src/propose/lessons.js';
+import { loadSelfModel } from '../../src/propose/self-model.js';
+import { readLedger } from '../../src/propose/authoring.js';
+import { gitIn } from '../helpers/git-repo.js';
 import { ScriptedProvider, callTool, reply } from '../../src/llm/scripted.js';
 import { createDefaultRegistry } from '../../src/tools/default-registry.js';
 import type { TaskCase } from '../../src/measure/task-suite.js';
@@ -75,11 +78,14 @@ describe('measureInRepo', () => {
 describe('runSelfImprovementLoop', () => {
   it('proposes from the measured gaps, keeps what raises fitness and reverts what does not, with no human input', async () => {
     const { cwd, scratch } = fixture();
+    // After the neutral cycle the loop reflects once (an empty dream here)
+    // before its next attempt, so a dream reply precedes the third cycle.
     const provider = new ScriptedProvider([
       callTool('file-write', { path: 'capabilities.json', content: '["grep"]' }, 'c1'),
       reply('DONE'),
       callTool('file-write', { path: 'junk.txt', content: 'x' }, 'c2'),
       reply('DONE'),
+      reply(EMPTY_DREAM_JSON),
       callTool('file-write', { path: 'capabilities.json', content: '["grep", "glob"]' }, 'c3'),
       reply('DONE'),
     ]);
@@ -131,11 +137,13 @@ describe('runSelfImprovementLoop', () => {
 
   it('skips a goal that keeps failing and moves on to the next proposal instead of stalling the whole loop', async () => {
     const stuck = fixture();
+    // Every failed cycle is followed by a reflection (an empty dream here).
     const noise = () => [callTool('file-write', { path: 'noise.txt', content: 'x' }), reply('DONE')];
+    const withReflections = (n: number) => [...noise(), ...Array.from({ length: n - 1 }, () => [reply(EMPTY_DREAM_JSON), ...noise()]).flat()];
     const stalled = await runSelfImprovementLoop({
       cwd: stuck.cwd,
       cycles: 5,
-      provider: new ScriptedProvider(Array.from({ length: 5 }, noise).flat()),
+      provider: new ScriptedProvider(withReflections(5)),
       registry: createDefaultRegistry(),
       curvePath: join(stuck.scratch, 'rsi-curve.jsonl'),
       measureCommand: ['node', 'fitness.mjs'],
@@ -153,10 +161,11 @@ describe('runSelfImprovementLoop', () => {
   it('reports stalled only once every proposal has been exhausted', async () => {
     const stuck = fixture();
     const noise = () => [callTool('file-write', { path: 'noise.txt', content: 'x' }), reply('DONE')];
+    const withReflections = (n: number) => [...noise(), ...Array.from({ length: n - 1 }, () => [reply(EMPTY_DREAM_JSON), ...noise()]).flat()];
     const stalled = await runSelfImprovementLoop({
       cwd: stuck.cwd,
       cycles: 20,
-      provider: new ScriptedProvider(Array.from({ length: 9 }, noise).flat()),
+      provider: new ScriptedProvider(withReflections(9)),
       registry: createDefaultRegistry(),
       curvePath: join(stuck.scratch, 'rsi-curve.jsonl'),
       measureCommand: ['node', 'fitness.mjs'],
@@ -203,4 +212,138 @@ describe('measureFull and runTaskInRepo on the real harness', () => {
     const missing = await runTaskInRepo(process.cwd(), 'undo-edit');
     expect(missing.passed).toBe(false);
   }, 120_000);
+});
+
+// ---- round three: self-determined directions ------------------------------------
+
+const FITNESS_V3 = `
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+const caps = JSON.parse(readFileSync('capabilities.json', 'utf8'));
+const mk = (id) => ({ id, passed: caps.includes(id), outcome: caps.includes(id) ? 'success' : 'failure', verified: caps.includes(id), iterations: 2, reason: caps.includes(id) ? '' : 'not yet capable' });
+const human = ['grep', 'glob', 'note'].map(mk);
+const dir = 'src/measure/authored';
+const authoredIds = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.task.json')).map((f) => f.replace('.task.json', '')).sort() : [];
+const authored = authoredIds.map(mk);
+const results = [...human, ...authored];
+const hs = human.filter((r) => r.passed).length;
+const as = authored.filter((r) => r.passed).length;
+console.log(JSON.stringify({ score: 4 * (hs / 3) + 3 * Math.min(1, as / 3) + 2 + 1, humanSuccessRate: hs / 3, authoredSucceeded: as, unitPassed: true, probeSuccessRate: 1, authoredIds, probeResults: [], summary: { total: results.length, succeeded: hs + as, successRate: (hs + as) / results.length, results } }));
+`;
+const TASK_V3 = (alwaysPass = false) => `
+import { readFileSync } from 'node:fs';
+const id = process.argv[process.argv.length - 1];
+const caps = JSON.parse(readFileSync('capabilities.json', 'utf8'));
+const passed = ${alwaysPass ? 'true' : 'caps.includes(id)'};
+console.log(JSON.stringify({ id, passed, reason: passed ? '' : 'not yet capable' }));
+`;
+const DREAM_REPO_MAP = JSON.stringify({
+  directions: [
+    {
+      id: 'repo-map',
+      aspiration: 'one-call repository map',
+      rationale: 'exploration dominates every waypoint',
+      evidence: 'wp1: 2 exploration calls before the first write',
+      expectedDimension: 'iterations',
+      taskHint: 'Given a nested repo, one call lists the module tree into MAP.md',
+    },
+  ],
+  weaknesses: ['explores before writing'],
+  uncertainties: [],
+});
+const EMPTY_DREAM_JSON = JSON.stringify({ directions: [], weaknesses: [], uncertainties: [] });
+const REPO_MAP_TASK = JSON.stringify({
+  id: 'repo-map',
+  direction: 'repo-map',
+  goal: 'List the module tree of a nested repository in one call.',
+  files: [{ path: 'src/a/x.ts', content: '' }],
+  steps: [
+    { toolCalls: [{ id: 'c1', type: 'function', function: { name: 'repo-map', arguments: '{"path":"src"}' } }] },
+    { content: 'DONE' },
+  ],
+  acceptance: { artifacts: [{ path: 'MAP.md', contains: 'src/a' }] },
+});
+const EXAM_TASKS: TaskCase[] = ['grep', 'glob', 'note'].map((id) => ({ id, goal: `Add the ${id} capability`, steps: () => [], acceptance: {} }));
+
+function directionFixture(): { cwd: string; scratch: string } {
+  const f = fixture();
+  writeFileSync(join(f.cwd, 'capabilities.json'), '["grep", "glob", "note"]');
+  writeFileSync(join(f.cwd, 'fitness.mjs'), FITNESS_V3);
+  writeFileSync(join(f.cwd, 'task.mjs'), TASK_V3());
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: f.cwd, stdio: 'pipe' });
+  git('add', '-A');
+  git('commit', '-q', '-m', 'round three fixture');
+  return f;
+}
+
+const v3Options = (f: { cwd: string; scratch: string }, provider: ScriptedProvider) => ({
+  cwd: f.cwd,
+  cycles: 6,
+  provider,
+  registry: createDefaultRegistry(),
+  curvePath: join(f.scratch, 'rsi-curve.jsonl'),
+  lessonsPath: join(f.scratch, 'lessons.jsonl'),
+  measureCommand: ['node', 'fitness.mjs'],
+  taskCommand: ['node', 'task.mjs'],
+  tasks: EXAM_TASKS,
+  knownGapIds: [],
+  identityContract: 'You improve this project for its user.',
+});
+
+describe('runSelfImprovementLoop — self-determined direction', () => {
+  it('reflects, authors a failing task, freezes it, implements it, and keeps the gain only because the task passes', async () => {
+    const f = directionFixture();
+    const provider = new ScriptedProvider([
+      reply(DREAM_REPO_MAP),
+      callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: REPO_MAP_TASK }, 'a1'),
+      reply('DONE'),
+      callTool('file-write', { path: 'capabilities.json', content: '["grep", "glob", "note", "repo-map"]' }, 'i1'),
+      reply('DONE'),
+      reply(EMPTY_DREAM_JSON),
+    ]);
+
+    const result = await runSelfImprovementLoop(v3Options(f, provider));
+
+    expect(result.stopped).toBe('no-proposals');
+    expect(result.reflections).toBe(2);
+    expect(result.authored).toBe(1);
+    expect(result.entries).toHaveLength(1);
+    expect(result.entries[0]).toMatchObject({ verdict: 'improved', origin: 'direction', delta: 1, fitnessBefore: 7, fitnessAfter: 8 });
+    expect(result.entries[0]?.taskSha).toMatch(/^[0-9a-f]{64}$/);
+    expect(result.entries[0]?.proposal).toMatch(/^Make the authored task "repo-map" pass: /);
+
+    const ledger = await readLedger(join(f.scratch, 'authored-ledger.jsonl'));
+    expect(ledger.map((entry) => [entry.status, entry.preCheck])).toEqual([['registered', 'fail'], ['achieved', 'fail']]);
+    expect(ledger[0]?.sha256).toBe(result.entries[0]?.taskSha);
+
+    const model = await loadSelfModel(join(f.scratch, 'self-model.md'));
+    expect(model.directions).toMatchObject([{ id: 'repo-map', status: 'achieved', taskId: 'repo-map', hint: expect.stringContaining('MAP.md') }]);
+    expect(model.capabilities).toContain('repo-map');
+    expect(model.weaknesses).toEqual(['explores before writing']);
+
+    expect(JSON.parse(readFileSync(join(f.cwd, 'capabilities.json'), 'utf8'))).toContain('repo-map');
+    expect(gitIn(f.cwd, 'status', '--porcelain').trim()).toBe('');
+    expect(gitIn(f.cwd, 'ls-files', 'src/measure/authored/repo-map.task.json').trim()).toBe('src/measure/authored/repo-map.task.json');
+    expect(gitIn(f.cwd, 'log', '--pretty=%s')).toContain('task: repo-map (authored for direction repo-map');
+  }, 60_000);
+
+  it('abandons a direction whose task already passes: that is not a direction', async () => {
+    const f = directionFixture();
+    writeFileSync(join(f.cwd, 'task.mjs'), TASK_V3(true));
+    const provider = new ScriptedProvider([
+      reply(DREAM_REPO_MAP),
+      callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: REPO_MAP_TASK }),
+      reply('DONE'),
+      reply(EMPTY_DREAM_JSON),
+    ]);
+
+    const result = await runSelfImprovementLoop(v3Options(f, provider));
+
+    expect(result.stopped).toBe('stalled');
+    expect(result.entries).toEqual([]);
+    expect(result.authored).toBe(0);
+    expect(await readLedger(join(f.scratch, 'authored-ledger.jsonl'))).toEqual([]);
+    expect(existsSync(join(f.cwd, 'src/measure/authored/repo-map.task.json'))).toBe(false);
+    expect(gitIn(f.cwd, 'status', '--porcelain').trim()).toBe('');
+    expect((await loadSelfModel(join(f.scratch, 'self-model.md'))).directions[0]?.status).toBe('abandoned');
+  }, 60_000);
 });
