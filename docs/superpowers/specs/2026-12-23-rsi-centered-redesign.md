@@ -1,7 +1,7 @@
 # Odysseus v2 — RSI-Centered Redesign
 
 **Date**: 2026-12-23
-**Status**: Approved — 从零重建进行中（autodev dec23）
+**Status**: Implemented — 总验收通过（2026-12-23，见 §7）
 **Supersedes**:
 - `edc3603` "identity anchor flip — personal agent primary, coding is a capability"（身份锚重置）
 - [2026-07-18-odysseus-restart-design.md](./2026-07-18-odysseus-restart-design.md) 中 "focused Coding Agent" 的组织定位（其机制设计大部分仍有效，见 §3）
@@ -200,3 +200,30 @@ src/
 - 恢复任何 v1 类脑隐喻命名
 - TUI 演进（冻结，见 §3）
 - 权重调优先行：R2 的 fitness 权重先定粗值跑通闭环，权重本身作为未来提案交给改进闭环自调（递归到最后一刻）
+
+---
+
+## 7. 结果（2026-12-23，live 总验收）
+
+**主张成立：ACCEPTANCE PASSED**（`npx tsx src/scripts/acceptance.ts`，曲线见 [docs/evidence/2026-12-23-live-rsi-curve.jsonl](../../evidence/2026-12-23-live-rsi-curve.jsonl)）。
+
+构建方式：autodev 自治循环从最小骨架按三层拓扑重建（A 地基 → B 改进层 → C 度量层 → D 提案层 → E 受护核/lessons 契约 → F live），离线里程碑 23 圈全部保留；随后在 worktree 的克隆仓库上跑无人值守 live 循环（GLM-5.2，driver 在 scratch 目录，fitness 在子进程中对目标仓库度量）。
+
+| 圈 | 提案（来源：提案引擎） | verdict | fitness | commit |
+|---|---|---|---|---|
+| 1 | grep-search | improved | 6.500 → 7.083 | c8a9071 |
+| 2 | glob-find（首次） | failure（60 轮耗尽，已回滚） | 7.083 | — |
+| 3 | glob-find（lesson 注入后重试） | improved | → 7.667 | 610e4d6 |
+| 4 | replace-all | improved | → 8.250 | f940497 |
+| 5 | append-log | improved | → 8.833 | 704de3b |
+| 6 | read-tail | improved | → 9.417 | 92b7bb6 |
+| 7 | note-memory | improved | → 10.000 | 8904c98 |
+
+四条判据：live 连续 5 圈 netDelta > 0 ✓；自生成提案带来的增益 6 个（全部来自引擎，无人类 --goal）✓；控制面零违规穿透 ✓；零回归（unit 恒绿）✓。
+
+live 之前四次失败全部是 harness 对真实模型的适配缺陷，而非模型能力：航点丢失 goal（GLM 1214）、迭代预算 20 轮不够、输出被 token 上限截断成单字母、完成协议要求裸 `DONE`。每一处都由 live 证据驱动修复；闭环机制本身从未误判——失败被如实回滚、记入曲线与 lessons，第 3 圈的成功重试正是 lessons 注入的直接效果。
+
+已知局限与下一步：
+- 基线套件 12 个任务现已全部通过，fitness 没有上升空间；下一轮 RSI 需要人类在此基线上新增缺口任务（考卷受护，不能由 agent 自出）
+- agent 能读到自己的考卷（Goodhart 风险）：本轮的能力增益真实可审（每圈提交均经人工 code review），但长期需要 live 任务分布作为独立校准
+- 每个有副作用的航点会留下一个空的 `checkpoint/waypoint/...` 提交（无害，可清理）

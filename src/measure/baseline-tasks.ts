@@ -3,13 +3,16 @@ import { callTool, reply } from '../llm/scripted.js';
 import type { TaskCase } from './task-suite.js';
 
 /**
- * The scripted baseline: the agent's exam. Six sentinels pass on a healthy
- * harness and guard against regression. Six capability gaps fail until a
+ * The scripted baseline: the agent's exam. Sentinels pass on a healthy
+ * harness and guard against regression. Capability gaps fail until a
  * self-improvement cycle adds the capability, which is where fitness
  * headroom comes from — a suite that already passes 100% cannot rise.
  *
- * A cycle that closes a gap moves its id from EXPECTED_GAP_IDS to
- * SENTINEL_TASK_IDS, so the closed capability becomes a regression guard.
+ * A closed gap is promoted from EXPECTED_GAP_IDS to SENTINEL_TASK_IDS by
+ * human review, so the new capability becomes a regression guard. All six
+ * seed gaps were closed by live cycles on 2026-12-23 (see
+ * docs/evidence/2026-12-23-live-rsi-curve.jsonl) and are promoted below;
+ * further headroom needs new gap tasks, authored here by a human.
  * This file defines the exam; E1 puts it behind the control-plane guard.
  */
 export const SENTINEL_TASK_IDS: readonly string[] = [
@@ -19,9 +22,6 @@ export const SENTINEL_TASK_IDS: readonly string[] = [
   'read-then-write',
   'via-shell',
   'nested-write',
-];
-
-export const EXPECTED_GAP_IDS: readonly string[] = [
   'grep-search',
   'glob-find',
   'replace-all',
@@ -29,6 +29,8 @@ export const EXPECTED_GAP_IDS: readonly string[] = [
   'read-tail',
   'note-memory',
 ];
+
+export const EXPECTED_GAP_IDS: readonly string[] = [];
 
 const done = () => reply('DONE');
 

@@ -17,12 +17,12 @@ branch `claude/recursive-self-improvement-agent-e39c14`.
 
 ```
 src/
-├── measure/   fitness, the 12-task baseline (6 sentinels + 6 capability gaps), harness probes
+├── measure/   fitness, the 12-task baseline (all sentinels after the 2026-12-23 live run), harness probes
 ├── improve/   cycle state machine, control-plane guard, rsi-curve, checkpoint/rollback, verify
 ├── propose/   lessons, proposal engine
 ├── agent/     waypoint runner (goal → tool loop → DONE), system prompt
 ├── llm/       LLMProvider interface, GLM provider, scripted provider for tests
-├── tools/     registry, file / bash / git tools
+├── tools/     registry, file / grep / glob / bash / git / note tools (grep, glob, note were added by live self-improvement cycles)
 ├── trace/     JSONL writer and recorder
 ├── util/      execFileNoThrow, dotenv, truncation, quarantine
 └── scripts/   self-improve (RSI entry), fitness, acceptance

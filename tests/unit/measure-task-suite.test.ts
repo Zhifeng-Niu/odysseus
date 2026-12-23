@@ -156,9 +156,9 @@ describe('BASELINE_TASKS', () => {
     expect(summary.total).toBe(12);
   }, 30_000);
 
-  it('records the seed baseline: six sentinels and six gaps', () => {
-    expect(SENTINEL_TASK_IDS).toHaveLength(6);
-    expect(EXPECTED_GAP_IDS).toHaveLength(6);
+  it('records the exam after the 2026-12-23 live run: twelve sentinels, no open gaps', () => {
+    expect(SENTINEL_TASK_IDS).toHaveLength(12);
+    expect(EXPECTED_GAP_IDS).toHaveLength(0);
   });
 
   it('seeds the files its scripts rely on', () => {
