@@ -64,8 +64,8 @@ describe('runTaskSuite', () => {
     const missingTool: TaskCase = {
       ...passing,
       id: 'no-such-tool',
-      steps: () => [callTool('grep', { pattern: 'seed' }), done()],
-      acceptance: { toolResults: [{ tool: 'grep', outputContains: ['README.md'] }] },
+      steps: () => [callTool('grepx', { pattern: 'seed' }), done()],
+      acceptance: { toolResults: [{ tool: 'grepx', outputContains: ['README.md'] }] },
     };
 
     const summary = await runTaskSuite([passing, wrongOutput, missingTool]);
@@ -75,7 +75,7 @@ describe('runTaskSuite', () => {
       ['read-wrong', false],
       ['no-such-tool', false],
     ]);
-    expect(summary.results[2]?.reason).toMatch(/grep/);
+    expect(summary.results[2]?.reason).toMatch(/grepx/);
   });
 
   it('fails a case whose script runs out of steps before DONE', async () => {

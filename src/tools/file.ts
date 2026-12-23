@@ -13,7 +13,7 @@ const DEFAULT_CHAR_CAP = 20_000;
  * Symlinks are not followed, so a symlink pointing out of the tree is the
  * caller's concern.
  */
-function resolveInCtx(
+export function resolveInCtx(
   rawPath: string,
   ctx: ToolContext
 ): { ok: true; path: string } | { ok: false; error: string } {
