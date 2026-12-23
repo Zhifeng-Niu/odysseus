@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -166,6 +167,3 @@ function git(cwd: string, ...args: string[]): string {
 function mkdirSafe(cwd: string, relative: string): void {
   mkdirSync(join(cwd, relative), { recursive: true });
 }
-
-import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';

@@ -19,6 +19,10 @@ export interface CurveEntry {
   delta?: number;
   /** HEAD after the cycle, present only when the change was kept. */
   commit?: string;
+  /** Protected paths touched, on a control-plane-rejected cycle. */
+  violations?: readonly string[];
+  /** Why the waypoint failed or was abandoned, on a failure cycle. */
+  failReason?: string;
   /** Which provider drove the self-editing waypoint. */
   provider?: string;
   /** Where the proposal came from. */
