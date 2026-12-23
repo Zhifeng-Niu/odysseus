@@ -83,7 +83,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       source: 'engine',
       measure: async () => {
         measureCalls += 1;
-        return measureCalls === 1 ? before.score : (await measure()).score;
+        return measureCalls === 1 ? before : measure();
       },
       ...(options.trace ? { trace: options.trace } : {}),
       ...(options.mission !== undefined ? { mission: options.mission } : {}),

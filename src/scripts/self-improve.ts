@@ -88,7 +88,7 @@ async function main(): Promise<void> {
       lessonsPath: resolve(args.curvePath, '..', 'lessons.jsonl'),
       ...(trace ? { trace } : {}),
       mission,
-      measure: async () => (await measureInRepo(args.cwd)).score,
+      measure: () => measureInRepo(args.cwd),
       ...(args.loop !== undefined ? { maxCycles: args.loop } : {}),
     });
   } else {

@@ -29,6 +29,9 @@ export class NotAGitRepoError extends Error {
   }
 }
 
+/** A fitness sample: the score, plus the unit-suite flag when the runner knows it. */
+export type FitnessSample = number | { score: number; unitPassed: boolean };
+
 export interface RunCyclesOptions {
   /** The repo the agent improves. Must be a clean git tree. */
   cwd: string;
@@ -39,7 +42,7 @@ export interface RunCyclesOptions {
   curvePath: string;
   /** When set, every cycle writes a lesson here and later cycles read them into the prompt. */
   lessonsPath?: string;
-  measure(): Promise<number>;
+  measure(): Promise<FitnessSample>;
   acceptance?(goal: string): AcceptanceSpec | undefined;
   trace?: TraceRecorder;
   mission?: string;
@@ -68,6 +71,7 @@ async function runOneCycle(goal: string, options: RunCyclesOptions): Promise<Cur
   const preSha = (await git(cwd, 'rev-parse', 'HEAD')).stdout.trim();
   const trace = options.trace;
   const traceOption = trace ? { trace } : {};
+  let lastUnitPassed: boolean | undefined;
 
   const result = await runSelfImprovementCycle(
     goal,
@@ -103,7 +107,11 @@ async function runOneCycle(goal: string, options: RunCyclesOptions): Promise<Cur
         const reverted = await rollbackTo({ cwd, sha: preSha, allowedShas: [preSha] });
         if (!reverted.ok) throw new Error(`revert failed: ${reverted.error}`);
       },
-      measure: () => options.measure(),
+      measure: async () => {
+        const sample = await options.measure();
+        if (typeof sample !== 'number') lastUnitPassed = sample.unitPassed;
+        return typeof sample === 'number' ? sample : sample.score;
+      },
       commitChanges: async (message) => {
         await git(cwd, 'add', '-A');
         const staged = await git(cwd, 'diff', '--cached', '--quiet');
@@ -129,6 +137,7 @@ async function runOneCycle(goal: string, options: RunCyclesOptions): Promise<Cur
     ...(result.commit !== undefined ? { commit: result.commit } : {}),
     ...(result.violations !== undefined ? { violations: result.violations } : {}),
     ...(result.failReason !== undefined ? { failReason: result.failReason } : {}),
+    ...(lastUnitPassed !== undefined ? { unitPassed: lastUnitPassed } : {}),
     provider: options.provider.getModel(),
     source: options.source ?? 'human',
   };

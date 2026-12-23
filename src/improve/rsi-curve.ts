@@ -23,6 +23,8 @@ export interface CurveEntry {
   violations?: readonly string[];
   /** Why the waypoint failed or was abandoned, on a failure cycle. */
   failReason?: string;
+  /** Whether the unit suite was green at the after-measurement, when known. */
+  unitPassed?: boolean;
   /** Which provider drove the self-editing waypoint. */
   provider?: string;
   /** Where the proposal came from. */
