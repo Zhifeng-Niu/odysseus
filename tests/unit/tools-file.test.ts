@@ -270,6 +270,153 @@ describe('FileEditTool', () => {
     expect(ambiguous.ok).toBe(false);
     expect(ambiguous.ok === false && ambiguous.error).toMatch(/ambiguous/);
   });
+
+  it('is a mutating tool', () => {
+    expect(new FileEditTool().mutates()).toBe(true);
+  });
+});
+
+describe('FileEditTool regex mode', () => {
+  it('replaces every match of the pattern (the baseline regex-edit task)', async () => {
+    writeFileSync(join(cwd, 'report.md'), 'On 2024-01-02 and 2024-03-04\n');
+
+    const result = await new FileEditTool().execute(
+      { path: 'report.md', regex: '\\d{4}-\\d{2}-\\d{2}', replacement: 'DATE' },
+      ctx
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      value: `edited ${join(cwd, 'report.md')}: replaced 2 regex matches`,
+    });
+    expect(readFileSync(join(cwd, 'report.md'), 'utf8')).toBe('On DATE and DATE\n');
+  });
+
+  it('supports capture-group references in the replacement', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'x=1 y=2\n');
+
+    const result = await new FileEditTool().execute(
+      { path: 'a.txt', regex: '(\\w)=(\\d)', replacement: '$2:$1' },
+      ctx
+    );
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('1:x 2:y\n');
+  });
+
+  it('accepts only the i, m and s flags and rejects anything else', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'One one\n');
+
+    const ok = await new FileEditTool().execute(
+      { path: 'a.txt', regex: 'one', replacement: 'X', flags: 'i' },
+      ctx
+    );
+    const bad = await new FileEditTool().execute(
+      { path: 'a.txt', regex: 'one', replacement: 'X', flags: 'g' },
+      ctx
+    );
+
+    expect(ok.ok).toBe(true);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('X X\n');
+    expect(bad).toEqual({
+      ok: false,
+      error: 'flags must be a string containing only i, m or s, got "g"',
+    });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('X X\n');
+  });
+
+  it('errors on zero matches and leaves the file untouched', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'no dates here\n');
+
+    const result = await new FileEditTool().execute(
+      { path: 'a.txt', regex: '\\d{4}-\\d{2}-\\d{2}', replacement: 'DATE' },
+      ctx
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      error: `regex \\d{4}-\\d{2}-\\d{2} not found in ${join(cwd, 'a.txt')}`,
+    });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('no dates here\n');
+  });
+
+  it('reports an invalid pattern as a structured error without throwing', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'x\n');
+
+    const result = await new FileEditTool().execute(
+      { path: 'a.txt', regex: '([unclosed', replacement: 'y' },
+      ctx
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toMatch(/^invalid regex "\(\[unclosed": /);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('x\n');
+  });
+
+  it('regex mode requires a replacement', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'x\n');
+
+    const missing = await new FileEditTool().execute({ path: 'a.txt', regex: 'x' }, ctx);
+    const nonString = await new FileEditTool().execute({ path: 'a.txt', regex: 'x', replacement: 7 }, ctx);
+
+    expect(missing).toEqual({ ok: false, error: 'replacement required in regex mode' });
+    expect(nonString).toEqual({ ok: false, error: 'replacement must be a string' });
+  });
+
+  it('rejects an empty or non-string pattern', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'x\n');
+
+    const empty = await new FileEditTool().execute({ path: 'a.txt', regex: '', replacement: 'y' }, ctx);
+    const nonString = await new FileEditTool().execute({ path: 'a.txt', regex: 5, replacement: 'y' }, ctx);
+
+    expect(empty).toEqual({ ok: false, error: 'regex must be a non-empty string' });
+    expect(nonString).toEqual({ ok: false, error: 'regex must be a non-empty string' });
+  });
+
+  it('oldString and regex are mutually exclusive, and one of them is required', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'x\n');
+
+    const both = await new FileEditTool().execute(
+      { path: 'a.txt', oldString: 'x', regex: 'x', replacement: 'y' },
+      ctx
+    );
+    const neither = await new FileEditTool().execute({ path: 'a.txt' }, ctx);
+
+    expect(both).toEqual({ ok: false, error: 'pass either oldString or regex, not both' });
+    expect(neither).toEqual({ ok: false, error: 'oldString or regex required' });
+  });
+
+  it('a non-string oldString is rejected instead of being coerced to "undefined"', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'undefined undefined\n');
+
+    const result = await new FileEditTool().execute(
+      { path: 'a.txt', oldString: 5, newString: 'y' },
+      ctx
+    );
+
+    expect(result).toEqual({ ok: false, error: 'oldString must be a non-empty string' });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('undefined undefined\n');
+  });
+
+  it('rejects paths that resolve outside the agent cwd', async () => {
+    const escape = await new FileEditTool().execute(
+      { path: '../escape.txt', regex: 'x', replacement: 'y' },
+      ctx
+    );
+
+    expect(escape.ok).toBe(false);
+    expect(escape.ok === false && escape.error).toMatch(/outside|escapes/);
+  });
+
+  it('reports a missing file as a structured error in regex mode', async () => {
+    const result = await new FileEditTool().execute(
+      { path: 'nope.txt', regex: 'x', replacement: 'y' },
+      ctx
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toMatch(/ENOENT/);
+  });
 });
 
 describe('FileAppendTool', () => {

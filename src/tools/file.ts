@@ -337,12 +337,43 @@ export class MultiEditTool implements Tool {
   }
 }
 
+/**
+ * Parses and compiles the regex mode of file-edit. The pattern is a
+ * JavaScript regex source; flags may include `i` (case-insensitive) and
+ * `s` (dotAll) — and only those, so the mode stays predictable: `g` and
+ * `y` are always forced on/off by the tool, and `m` is offered because
+ * line-anchored patterns are the common case for text edits.
+ */
+function compileEditRegex(
+  pattern: unknown,
+  flags: unknown
+): { ok: true; regex: RegExp } | { ok: false; error: string } {
+  if (typeof pattern !== 'string' || pattern === '') {
+    return { ok: false, error: 'regex must be a non-empty string' };
+  }
+  let flagString = '';
+  if (flags !== undefined && flags !== null) {
+    if (typeof flags !== 'string' || !/^[ims]*$/.test(flags)) {
+      return { ok: false, error: `flags must be a string containing only i, m or s, got ${JSON.stringify(flags)}` };
+    }
+    flagString = flags;
+  }
+  try {
+    // Global is forced: regex mode replaces every match, like replaceAll.
+    return { ok: true, regex: new RegExp(pattern, `${flagString}g`) };
+  } catch (err) {
+    return { ok: false, error: `invalid regex ${JSON.stringify(pattern)}: ${errorMessage(err)}` };
+  }
+}
+
 export class FileEditTool implements Tool {
   readonly name = 'file-edit';
   readonly description =
-    'Replace the single occurrence of oldString with newString. Errors if zero or multiple ' +
-    'matches. Set replaceAll: true to replace every occurrence instead — then multiple ' +
-    'matches are expected, and zero matches still errors.';
+    'Replace text in a file. Literal mode: pass oldString (and newString) — replaces the ' +
+    'single occurrence, errors if zero or multiple matches; replaceAll: true replaces every ' +
+    'occurrence. Regex mode: pass regex and replacement instead of oldString — replaces every ' +
+    'match of the pattern (global is forced; optional flags are i, m, s) with replacement, ' +
+    'which may use $1-style group references; zero matches still errors.';
   readonly parameters = {
     type: 'object',
     properties: {
@@ -353,18 +384,44 @@ export class FileEditTool implements Tool {
         type: 'boolean',
         description: 'Replace every occurrence of oldString (default false: exactly one match).',
       },
+      regex: {
+        type: 'string',
+        description: 'JavaScript regex source. Replaces every match; use instead of oldString.',
+      },
+      replacement: {
+        type: 'string',
+        description: 'Replacement text for regex mode; may use $1-style group references.',
+      },
+      flags: { type: 'string', description: 'Optional regex flags: i, m, s only.' },
     },
-    required: ['path', 'oldString', 'newString'],
+    required: ['path'],
   };
 
   async execute(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
     const rawPath = String(args.path ?? '');
-    const oldString = String(args.oldString ?? '');
-    if (!rawPath || !oldString) return { ok: false, error: 'path and oldString required' };
+    if (!rawPath) return { ok: false, error: 'path required' };
     const resolved = resolveInCtx(rawPath, ctx);
     if (!resolved.ok) return resolved;
     const { path } = resolved;
-    const newString = String(args.newString ?? '');
+    const hasRegex = args.regex !== undefined && args.regex !== null;
+    const hasOldString = args.oldString !== undefined && args.oldString !== null;
+    if (hasRegex && hasOldString) {
+      return { ok: false, error: 'pass either oldString or regex, not both' };
+    }
+    if (!hasRegex && !hasOldString) {
+      return { ok: false, error: 'oldString or regex required' };
+    }
+    if (hasRegex) {
+      return this.executeRegex(args, resolved.path);
+    }
+    const oldString = args.oldString;
+    if (typeof oldString !== 'string' || oldString === '') {
+      return { ok: false, error: 'oldString must be a non-empty string' };
+    }
+    if (args.newString !== undefined && typeof args.newString !== 'string') {
+      return { ok: false, error: 'newString must be a string' };
+    }
+    const newString = args.newString ?? '';
     const replaceAll = args.replaceAll === true;
     try {
       const original = await readFile(path, 'utf8');
@@ -388,6 +445,49 @@ export class FileEditTool implements Tool {
         value: replaceAll
           ? `edited ${path}: replaced ${occurrences} occurrence${occurrences === 1 ? '' : 's'}`
           : `edited ${path}`,
+      };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  }
+
+  mutates(): boolean {
+    return true;
+  }
+
+  /**
+   * Regex mode: replace every match of the pattern, mirroring the
+   * replaceAll semantics of literal mode (zero matches is an error, not a
+   * silent no-op) so a regex edit either changes the file or fails loudly.
+   */
+  private async executeRegex(
+    args: Record<string, unknown>,
+    path: string
+  ): Promise<ToolResult> {
+    const compiled = compileEditRegex(args.regex, args.flags);
+    if (!compiled.ok) return compiled;
+    if (args.replacement === undefined || args.replacement === null) {
+      return { ok: false, error: 'replacement required in regex mode' };
+    }
+    if (typeof args.replacement !== 'string') {
+      return { ok: false, error: 'replacement must be a string' };
+    }
+    const replacement = args.replacement;
+    try {
+      const original = await readFile(path, 'utf8');
+      const matches = original.match(compiled.regex);
+      // match() with a global regex drops capture groups, but the count is
+      // all we need here: the rewrite below uses replace() with the same
+      // pattern, where groups are live for $1 references.
+      const occurrences = matches === null ? 0 : matches.length;
+      if (occurrences === 0) {
+        return { ok: false, error: `regex ${compiled.regex.source} not found in ${path}` };
+      }
+      const updated = original.replace(compiled.regex, replacement);
+      await writeFile(path, updated, 'utf8');
+      return {
+        ok: true,
+        value: `edited ${path}: replaced ${occurrences} regex match${occurrences === 1 ? '' : 'es'}`,
       };
     } catch (err) {
       return { ok: false, error: errorMessage(err) };
