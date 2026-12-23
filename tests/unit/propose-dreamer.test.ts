@@ -126,7 +126,7 @@ describe('parseDream', () => {
 
   it('extracts JSON from fenced prose and survives malformed output with an empty dream', () => {
     const fenced = 'Here is my reflection:\n```json\n' + JSON.stringify(goodDream) + '\n```\nThanks.';
-    expect(parseDream(fenced).directions).toHaveLength(2);
+    expect(parseDream(fenced, ['hello-file']).directions).toHaveLength(2);
     expect(parseDream('not json at all')).toEqual({ directions: [], weaknesses: [], uncertainties: [] });
     expect(parseDream('{"directions": "oops", "weaknesses": 3}')).toEqual({ directions: [], weaknesses: [], uncertainties: [] });
   });

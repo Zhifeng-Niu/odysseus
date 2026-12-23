@@ -14,6 +14,8 @@ export interface Direction {
   expectedDimension: string;
   /** The frozen self-authored task that verifies this direction, once authored. */
   taskId?: string;
+  /** One sentence from the reflection on what the task should look like. */
+  hint?: string;
 }
 
 export interface SelfModel {
@@ -160,11 +162,13 @@ function parseDirection(body: string): Direction | null {
   let evidence = '';
   let expectedDimension = '';
   let taskId: string | undefined;
+  let hint: string | undefined;
   for (const segment of segments) {
     if (segment.startsWith('because ')) rationale = segment.slice(8).trim();
     else if (segment.startsWith('evidence ')) evidence = segment.slice(9).trim();
     else if (segment.startsWith('dimension ')) expectedDimension = segment.slice(10).trim();
     else if (segment.startsWith('task ')) taskId = segment.slice(5).trim();
+    else if (segment.startsWith('hint ')) hint = segment.slice(5).trim();
   }
   if (aspiration.length === 0 || rationale.length === 0) return null;
   return {
@@ -175,6 +179,7 @@ function parseDirection(body: string): Direction | null {
     evidence,
     expectedDimension,
     ...(taskId !== undefined ? { taskId } : {}),
+    ...(hint !== undefined ? { hint } : {}),
   };
 }
 
@@ -189,6 +194,7 @@ function renderDirection(direction: Direction): string {
     `evidence ${direction.evidence}`,
     `dimension ${direction.expectedDimension}`,
     ...(direction.taskId !== undefined ? [`task ${direction.taskId}`] : []),
+    ...(direction.hint !== undefined ? [`hint ${direction.hint}`] : []),
   ];
   return `- ${segments.join(SEGMENT_SEPARATOR)}`;
 }
