@@ -94,8 +94,8 @@ async function main(): Promise<void> {
     apiKey: cfg.apiKey,
     model: cfg.model,
     baseUrl: cfg.baseUrl,
-    requestTimeoutMs: 180_000,
-    maxTokensDefault: 8192,
+    requestTimeoutMs: 300_000,
+    maxTokensDefault: 16_384,
   });
   const trace = args.tracePath ? createTraceRecorder(args.tracePath) : undefined;
   const registry = createDefaultRegistry();

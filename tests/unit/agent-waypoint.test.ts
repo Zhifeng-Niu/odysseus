@@ -10,7 +10,7 @@ import { FileReadTool, FileWriteTool } from '../../src/tools/file.js';
 import { ToolRegistry } from '../../src/tools/registry.js';
 import { createTraceRecorder } from '../../src/trace/recorder.js';
 import { readJsonl } from '../../src/trace/jsonl.js';
-import type { LLMProvider } from '../../src/llm/provider.js';
+import type { LLMCompletion, LLMProvider } from '../../src/llm/provider.js';
 import { gitIn, makeGitRepo, removeDir } from '../helpers/git-repo.js';
 
 const dirs: string[] = [];
@@ -143,5 +143,32 @@ describe('runWaypoint', () => {
     const toolMessage = secondCall?.history?.find((message) => message.role === 'tool');
     expect(toolMessage).toMatchObject({ toolCallId: 'c1', content: 'ERROR: Unknown tool: no-such-tool' });
     expect(existsSync(join(cwd, 'a.txt'))).toBe(false);
+  });
+
+  it('treats a response cut off by the output limit as unfinished, not as an answer', async () => {
+    const cwd = repo();
+    const cutOff: LLMCompletion = {
+      content: 'I',
+      model: 'scripted',
+      usage: { inputTokens: 0, outputTokens: 8192 },
+      finishReason: 'length',
+    };
+    const provider = new ScriptedProvider([
+      cutOff,
+      callTool('file-write', { path: 'a.txt', content: 'a' }, 'c1'),
+      reply('DONE'),
+    ]);
+
+    const run = await runWaypoint({ cwd, goal: 'write a.txt', provider, registry: registry() });
+
+    expect(run.outcome).toBe('success');
+    expect(run.iterations).toBe(3);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a');
+    const secondHistory = provider.options[1]?.history ?? [];
+    expect(secondHistory[secondHistory.length - 2]).toEqual({ role: 'assistant', content: 'I' });
+    expect(secondHistory[secondHistory.length - 1]).toMatchObject({
+      role: 'user',
+      content: expect.stringMatching(/cut off by the output limit/),
+    });
   });
 });

@@ -34,6 +34,9 @@ export const DEFAULT_MAX_ITERATIONS = 60;
 const DEFAULT_MISSION = 'improve the codebase you are working in';
 const CHECKPOINT_LABEL_MAX = 40;
 const DONE_PATTERN = /\bDONE\b\s*$/;
+const OUTPUT_LIMIT_NUDGE =
+  'Your previous response was cut off by the output limit before it was finished. ' +
+  'Continue exactly where you stopped, in smaller steps: at most one tool call per turn, and keep prose short.';
 
 const silent: TraceRecorder = { record: () => undefined, flush: async () => undefined };
 
@@ -111,6 +114,13 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
     });
 
     const toolCalls = completion.toolCalls ?? [];
+    if (completion.finishReason === 'length') {
+      // Cut off by the output limit (a thinking model spends most of it on
+      // reasoning). This is not an answer: ask for the rest, in smaller steps.
+      history.push({ role: 'assistant', content: completion.content });
+      history.push({ role: 'user', content: OUTPUT_LIMIT_NUDGE });
+      continue;
+    }
     if (toolCalls.length === 0) {
       const text = completion.content.trim();
       return DONE_PATTERN.test(text)
