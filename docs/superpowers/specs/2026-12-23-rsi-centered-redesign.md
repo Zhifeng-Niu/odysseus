@@ -224,6 +224,7 @@ src/
 live 之前四次失败全部是 harness 对真实模型的适配缺陷，而非模型能力：航点丢失 goal（GLM 1214）、迭代预算 20 轮不够、输出被 token 上限截断成单字母、完成协议要求裸 `DONE`。每一处都由 live 证据驱动修复；闭环机制本身从未误判——失败被如实回滚、记入曲线与 lessons，第 3 圈的成功重试正是 lessons 注入的直接效果。
 
 已知局限与下一步：
+- **方向是人定的**：两轮 live 的提案全部来自人类写的考卷缺口，验证的是执行循环而非递归。第三轮设计稿见 [2026-12-23-rsi-self-determined-direction.md](./2026-12-23-rsi-self-determined-direction.md)：经验 → 自我模型 → 反思 → 方向，自出任务受 test-first 守卫约束。
 - 基线套件 12 个任务现已全部通过，fitness 没有上升空间；下一轮 RSI 需要人类在此基线上新增缺口任务（考卷受护，不能由 agent 自出）
 - agent 能读到自己的考卷（Goodhart 风险）：本轮的能力增益真实可审（每圈提交均经人工 code review），但长期需要 live 任务分布作为独立校准
 - 每个有副作用的航点会留下一个空的 `checkpoint/waypoint/...` 提交（无害，可清理）
