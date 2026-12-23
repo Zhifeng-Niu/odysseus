@@ -179,7 +179,7 @@ describe('GLMProvider.complete', () => {
   });
 
   it('gives up after three attempts on persistent 5xx', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ error: 'down' }, 503));
+    fetchMock.mockImplementation(async () => jsonResponse({ error: 'down' }, 503));
 
     await expect(makeProvider().complete('ping')).rejects.toMatchObject({ status: 503 });
     expect(fetchMock).toHaveBeenCalledTimes(3);
