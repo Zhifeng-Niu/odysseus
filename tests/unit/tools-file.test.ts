@@ -140,4 +140,55 @@ describe('FileEditTool', () => {
     expect(result.ok === false && result.error).toMatch(/2 matches/);
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a b a b\n');
   });
+
+  it('replaces every occurrence when replaceAll is true', async () => {
+    writeFileSync(join(cwd, 'report.md'), 'foo foo\nfoo!\n');
+
+    const result = await new FileEditTool().execute(
+      { path: 'report.md', oldString: 'foo', newString: 'bar', replaceAll: true },
+      ctx
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      value: `edited ${join(cwd, 'report.md')}: replaced 3 occurrences`,
+    });
+    expect(readFileSync(join(cwd, 'report.md'), 'utf8')).toBe('bar bar\nbar!\n');
+  });
+
+  it('replaceAll with a single occurrence still succeeds', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'only one foo\n');
+
+    const result = await new FileEditTool().execute(
+      { path: 'a.txt', oldString: 'foo', newString: 'bar', replaceAll: true },
+      ctx
+    );
+
+    expect(result).toEqual({ ok: true, value: `edited ${join(cwd, 'a.txt')}: replaced 1 occurrence` });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('only one bar\n');
+  });
+
+  it('replaceAll with no matches errors and leaves the file untouched', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'nothing here\n');
+
+    const result = await new FileEditTool().execute(
+      { path: 'a.txt', oldString: 'foo', newString: 'bar', replaceAll: true },
+      ctx
+    );
+
+    expect(result).toEqual({ ok: false, error: `oldString not found in ${join(cwd, 'a.txt')}` });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('nothing here\n');
+  });
+
+  it('replaceAll is off unless explicitly true', async () => {
+    writeFileSync(join(cwd, 'a.txt'), 'a b a b\n');
+
+    const ambiguous = await new FileEditTool().execute(
+      { path: 'a.txt', oldString: 'a', newString: 'x', replaceAll: 'false' },
+      ctx
+    );
+
+    expect(ambiguous.ok).toBe(false);
+    expect(ambiguous.ok === false && ambiguous.error).toMatch(/ambiguous/);
+  });
 });

@@ -114,13 +114,19 @@ export class FileWriteTool implements Tool {
 export class FileEditTool implements Tool {
   readonly name = 'file-edit';
   readonly description =
-    'Replace the single occurrence of oldString with newString. Errors if zero or multiple matches.';
+    'Replace the single occurrence of oldString with newString. Errors if zero or multiple ' +
+    'matches. Set replaceAll: true to replace every occurrence instead — then multiple ' +
+    'matches are expected, and zero matches still errors.';
   readonly parameters = {
     type: 'object',
     properties: {
       path: { type: 'string' },
       oldString: { type: 'string' },
       newString: { type: 'string' },
+      replaceAll: {
+        type: 'boolean',
+        description: 'Replace every occurrence of oldString (default false: exactly one match).',
+      },
     },
     required: ['path', 'oldString', 'newString'],
   };
@@ -133,20 +139,30 @@ export class FileEditTool implements Tool {
     if (!resolved.ok) return resolved;
     const { path } = resolved;
     const newString = String(args.newString ?? '');
+    const replaceAll = args.replaceAll === true;
     try {
       const original = await readFile(path, 'utf8');
       const occurrences = original.split(oldString).length - 1;
       if (occurrences === 0) {
         return { ok: false, error: `oldString not found in ${path}` };
       }
-      if (occurrences > 1) {
+      if (!replaceAll && occurrences > 1) {
         return {
           ok: false,
-          error: `oldString ambiguous: ${occurrences} matches in ${path}. Use file-write or include more context.`,
+          error: `oldString ambiguous: ${occurrences} matches in ${path}. Use file-write, include more context, or set replaceAll.`,
         };
       }
-      await writeFile(path, original.replace(oldString, newString), 'utf8');
-      return { ok: true, value: `edited ${path}` };
+      await writeFile(
+        path,
+        replaceAll ? original.split(oldString).join(newString) : original.replace(oldString, newString),
+        'utf8'
+      );
+      return {
+        ok: true,
+        value: replaceAll
+          ? `edited ${path}: replaced ${occurrences} occurrence${occurrences === 1 ? '' : 's'}`
+          : `edited ${path}`,
+      };
     } catch (err) {
       return { ok: false, error: errorMessage(err) };
     }
