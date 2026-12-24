@@ -73,6 +73,14 @@ describe('confirmDue on a saturated criterion', () => {
     expect(JSON.parse(readFileSync(join(cwd, 'src/measure/criterion.json'), 'utf8')).generation).toBe(2);
     expect(execFileSync('git', ['log', '--pretty=%s'], { cwd, encoding: 'utf8' })).toContain('criterion: generation 2');
     expect((await readHistory(deps.historyPath)).map((entry) => entry.status)).toEqual(['proposed', 'applied']);
+
+    // Seen live: the applied record carried the confirmation cycle, so the
+    // original proposal never looked settled and was applied again as a
+    // spurious next generation. One proposal settles exactly once.
+    const again = await confirmDue(deps, { cycle: 9, current: confirmed.criterion, readings: { authored: 3, human: 1, unit: 1, probes: 1 } });
+    expect(again.changed).toBe(false);
+    expect(again.criterion.generation).toBe(2);
+    expect((await readHistory(deps.historyPath)).map((entry) => entry.status)).toEqual(['proposed', 'applied']);
   });
 
   it('still refuses a weight-only move at saturation: everything is at its target under any weights', async () => {
