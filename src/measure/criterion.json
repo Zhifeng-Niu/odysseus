@@ -1,10 +1,30 @@
 {
   "version": 1,
-  "generation": 1,
+  "generation": 2,
   "dimensions": [
-    { "name": "human", "weight": 4, "target": 1, "note": "pass rate on the human-written baseline" },
-    { "name": "authored", "weight": 3, "target": 3, "note": "self-authored gains, up to target" },
-    { "name": "unit", "weight": 2, "target": 1, "note": "unit suite green" },
-    { "name": "probes", "weight": 1, "target": 1, "note": "harness probes passing" }
+    {
+      "name": "human",
+      "weight": 4,
+      "target": 1,
+      "note": "pass rate on the human-written baseline"
+    },
+    {
+      "name": "authored",
+      "weight": 3,
+      "target": 4,
+      "note": "self-authored gains, up to target; raised from 3 to 4 by the kernel on saturation (live 2026-12-25 00:16, separation now 9.25 vs former self 7.0)"
+    },
+    {
+      "name": "unit",
+      "weight": 2,
+      "target": 1,
+      "note": "unit suite green"
+    },
+    {
+      "name": "probes",
+      "weight": 1,
+      "target": 1,
+      "note": "harness probes passing"
+    }
   ]
 }
