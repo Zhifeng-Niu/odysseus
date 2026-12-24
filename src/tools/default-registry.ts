@@ -9,9 +9,12 @@ import { TreeTool } from './tree.js';
 import { NoteTool } from './note.js';
 import { TaskLintTool } from './task-lint.js';
 import { UndoEditTool } from './undo.js';
+import { gateToolCall } from '../agent/budget.js';
+import { setBeforeToolCallHook } from './registry.js';
 
 /** The agent's full toolset. New tools register here to become part of fitness. */
 export function createDefaultRegistry(): ToolRegistry {
+  setBeforeToolCallHook(gateToolCall);
   const registry = new ToolRegistry();
   registry.register(new FileReadTool());
   registry.register(new FileWriteTool());

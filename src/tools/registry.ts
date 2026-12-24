@@ -1,5 +1,19 @@
 import type { Tool, ToolContext, ToolResult, ToolSpec } from './types.js';
 
+/**
+ * Consulted by `dispatch` before executing a tool call. Returning a string
+ * defers the call (it is not executed and the string becomes the error);
+ * returning undefined lets it through. Used by the per-iteration tool budget
+ * in `src/agent/budget.ts`.
+ */
+export type BeforeToolCallHook = (toolName: string, cwd: string) => string | undefined;
+
+let beforeToolCallHook: BeforeToolCallHook | undefined;
+
+export function setBeforeToolCallHook(hook: BeforeToolCallHook | undefined): void {
+  beforeToolCallHook = hook;
+}
+
 export class ToolRegistry {
   private readonly tools = new Map<string, Tool>();
 
@@ -38,6 +52,12 @@ export class ToolRegistry {
     const tool = this.tools.get(name);
     if (!tool) {
       return { ok: false, error: `Unknown tool: ${name}` };
+    }
+    if (beforeToolCallHook) {
+      const deferReason = beforeToolCallHook(name, ctx.cwd);
+      if (deferReason !== undefined) {
+        return { ok: false, error: deferReason };
+      }
     }
     try {
       return await tool.execute(args, ctx);

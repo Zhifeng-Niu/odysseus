@@ -689,8 +689,8 @@ describe('the slow loop', () => {
 
     const history = (await readJsonl(join(f.scratch, 'criterion-history.jsonl'))) as Array<Record<string, unknown>>;
     expect(history.map((entry) => entry.status)).toEqual(['proposed', 'applied']);
-    // Under the repo's criterion (authored target 4): one gain pays 3 × 1/4 on top of 4+1+2.
-    expect(history[1]?.separation).toMatchObject({ now: 7.75, former: 7 });
+    // Under the repo's criterion (authored target 5): one gain pays 3 × 1/5 on top of 4+1+2.
+    expect(history[1]?.separation).toMatchObject({ now: 7.6, former: 7 });
     const criterion = JSON.parse(readFileSync(join(f.cwd, 'src/measure/criterion.json'), 'utf8'));
     const startGeneration = JSON.parse(readFileSync(join(process.cwd(), 'src/measure/criterion.json'), 'utf8')).generation;
     expect(criterion.generation).toBe(startGeneration + 1);
