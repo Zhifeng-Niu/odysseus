@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "generation": 3,
+  "generation": 4,
   "dimensions": [
     {
       "name": "human",
-      "weight": 4,
+      "weight": 5,
       "target": 1,
       "note": "pass rate on the human-written baseline"
     },
@@ -16,7 +16,7 @@
     },
     {
       "name": "unit",
-      "weight": 2,
+      "weight": 1,
       "target": 1,
       "note": "unit suite green"
     },
