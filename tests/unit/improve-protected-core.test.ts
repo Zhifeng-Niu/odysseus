@@ -16,6 +16,7 @@ describe('protected core', () => {
       'src/improve/rollback.ts',
       'src/improve/checkpoint.ts',
       'src/improve/run-cycles.ts',
+      'src/improve/task-revision.ts',
       'src/measure/fitness.ts',
       'src/measure/baseline-tasks.ts',
       'src/measure/task-suite.ts',

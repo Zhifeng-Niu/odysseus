@@ -18,6 +18,7 @@ export const CONTROL_PLANE_PATHS: readonly string[] = [
   'src/improve/rollback.ts',
   'src/improve/checkpoint.ts',
   'src/improve/run-cycles.ts',
+  'src/improve/task-revision.ts',
   'src/improve/rsi-curve.ts',
   'src/measure/fitness.ts',
   'src/measure/fitness-script.ts',

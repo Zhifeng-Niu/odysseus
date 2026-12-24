@@ -11,7 +11,7 @@ import {
 } from '../../src/improve/task-revision.js';
 import { appendLedger, readLedger, taskSha, writeAuthoredTaskFile } from '../../src/propose/authoring.js';
 import type { AuthoredTaskData } from '../../src/measure/authored-tasks.js';
-import { makeGitRepo, removeDir } from '../helpers/git-repo.js';
+import { makeGitRepo } from '../helpers/git-repo.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -84,7 +84,7 @@ describe('acceptanceGrew', () => {
     expect(acceptanceGrew(original, withArray).ok).toBe(true);
     expect(acceptanceGrew(original, dropsOne).ok).toBe(false);
     expect(acceptanceGrew(original, toolCheck).ok).toBe(true);
-    expect(acceptanceGrew(dropsToolCheck, original).ok).toBe(false);
+    expect(acceptanceGrew(toolCheck, dropsToolCheck).ok).toBe(false);
   });
 });
 

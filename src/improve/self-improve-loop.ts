@@ -7,6 +7,7 @@ import type { TraceEvent, TraceEventInput } from '../trace/events.js';
 import type { CurveEntry } from './rsi-curve.js';
 import { readCurve } from './rsi-curve.js';
 import { runCycles } from './run-cycles.js';
+import { evaluateTaskRevision, type RevisionVerdict } from './task-revision.js';
 import { runWaypoint } from '../agent/waypoint.js';
 import { execFileNoThrow } from '../util/exec.js';
 import { DEFAULT_MEASURE_COMMAND, measureInRepo, runTaskInRepo } from '../measure/measure-in-repo.js';
@@ -243,8 +244,10 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       await setDirection(direction.id, 'abandoned');
       return;
     }
+    const startSha = (await execFileNoThrow('git', ['rev-parse', 'HEAD'], { cwd })).stdout.trim();
     let measureCalls = 0;
     let after: FitnessMeasurement | undefined;
+    let revision: RevisionVerdict | undefined;
     const [entry] = await runCycles({
       cwd,
       goals: [implementationGoal(taskId, taskFile.data)],
@@ -255,13 +258,27 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       source: 'engine',
       origin: 'direction',
       taskSha: frozen.sha256,
-      beforeKeep: async () =>
-        (await readAuthoredTaskFile(cwd, taskId))?.sha === frozen.sha256
+      beforeKeep: async () => {
+        const current = await readAuthoredTaskFile(cwd, taskId);
+        if (current?.sha === frozen.sha256) return { ok: true };
+        // The frozen task changed during implementation. That is a revision,
+        // judged like any generation: acceptance may only grow, and the revised
+        // task must still fail on the harness it was authored against.
+        revision = await evaluateTaskRevision(cwd, {
+          taskId,
+          frozenSha: frozen.sha256,
+          startRef: startSha,
+          taskCommand,
+          reason: lastAssistantWords(events),
+          frozenGeneration: frozen.generation ?? 1,
+        });
+        return revision.accepted
           ? { ok: true }
           : {
               ok: false,
-              error: `authored task ${taskId} was modified during implementation (frozen ${frozen.sha256.slice(0, 7)})`,
-            },
+              error: `authored task ${taskId} was modified during implementation and the revision was rejected: ${revision.reason}`,
+            };
+      },
       measure: async () => {
         measureCalls += 1;
         if (measureCalls === 1) return before;
@@ -286,8 +303,17 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       });
     }
     const attempts = curveCount(entries, frozen.sha256);
+    const acceptedRevision = kept && revision?.accepted ? revision : undefined;
     await appendLedger(ledgerPath, {
       ...frozen,
+      ...(acceptedRevision
+        ? {
+            sha256: acceptedRevision.newSha ?? frozen.sha256,
+            generation: acceptedRevision.generation,
+            parentSha: frozen.sha256,
+            revisionReason: acceptedRevision.reason,
+          }
+        : {}),
       status: kept ? 'achieved' : attempts >= MAX_ATTEMPTS_PER_GOAL ? 'abandoned' : 'registered',
       attempts,
     });
@@ -391,6 +417,17 @@ function implementationGoal(taskId: string, task: AuthoredTaskData): string {
     `Task definition: ${JSON.stringify(task)}`,
     `Check with: npx tsx src/scripts/fitness.ts --task ${taskId}  (prints {"id","passed","reason"}; passed must become true)`,
   ].join('\n');
+}
+
+/** The reviser's own words: the last thing it said before the cycle closed. */
+function lastAssistantWords(events: readonly TraceEvent[]): string {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (event?.type === 'assistant' && event.content.trim().length > 0) {
+      return event.content.trim().slice(0, 240);
+    }
+  }
+  return 'revised during implementation';
 }
 
 function verifiedCapabilities(before: FitnessMeasurement): string[] {

@@ -437,7 +437,7 @@ console.log(JSON.stringify({ id, passed, reason: passed ? '' : 'not capable or t
       reply('DONE'),
       callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: revisedTask({ capability: 'repo-map tool listing a tree' }) }),
       callTool('file-write', { path: 'capabilities.json', content: '["grep", "glob", "note", "repo-map"]' }),
-      reply('The frozen task never named its capability; I added it and built the tool. DONE'),
+      reply('The frozen task never named its capability; I added it and built the tool.\nDONE'),
       reply(EMPTY_DREAM_JSON),
     ]);
 
@@ -474,6 +474,7 @@ console.log(JSON.stringify({ id, passed, reason: passed ? '' : 'not capable or t
     expect(result.entries[0]?.verdict).toBe('failure');
     expect(result.entries[0]?.failReason).toMatch(/acceptance may only grow/);
     expect(JSON.parse(readFileSync(join(f.cwd, 'capabilities.json'), 'utf8'))).not.toContain('repo-map');
-    expect(await readLedger(join(f.scratch, 'authored-ledger.jsonl'))).toHaveLength(1);
+    const ledger = await readLedger(join(f.scratch, 'authored-ledger.jsonl'));
+    expect(ledger.some((entry) => entry.status === 'achieved' || (entry.generation ?? 1) > 1)).toBe(false);
   }, 60_000);
 });

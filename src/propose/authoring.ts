@@ -37,6 +37,12 @@ export interface LedgerEntry {
   preCheck: 'fail' | 'pass';
   status: LedgerStatus;
   attempts: number;
+  /** Freeze generation: 1 for the authored task, +1 for each accepted revision. */
+  generation?: number;
+  /** The sha of the previous generation, for a revision. */
+  parentSha?: string;
+  /** Why the frozen task was revised, in the reviser's words. */
+  revisionReason?: string;
 }
 
 export type Validation =
