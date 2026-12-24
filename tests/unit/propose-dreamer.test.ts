@@ -188,3 +188,35 @@ describe('resolved weaknesses', () => {
     expect(model.weaknesses).toEqual(['still true', 'a new one']);
   });
 });
+
+describe('criterion proposals in a dream', () => {
+  it('parses criterionProposals that name a dimension and a move, dropping the rest', () => {
+    const dream = parseDream(
+      JSON.stringify({
+        directions: [],
+        weaknesses: [],
+        uncertainties: [],
+        criterionProposals: [
+          { dimension: 'authored', weight: 4, reason: 'self-authored gains are what the trace shows improving', evidence: 'lessons: +1, +1' },
+          { dimension: 'unit', weight: 1, reason: 'the unit suite has been green for 20 cycles', evidence: 'curve' },
+          { dimension: 'glory', weight: 5, reason: 'x', evidence: 'y' },
+          { dimension: 'probes', reason: 'no move proposed', evidence: 'z' },
+          { dimension: 'probes', weight: 0.5, reason: '', evidence: 'z' },
+        ],
+      })
+    );
+
+    expect(dream.criterionProposals).toEqual([
+      { dimension: 'authored', weight: 4, reason: 'self-authored gains are what the trace shows improving', evidence: 'lessons: +1, +1' },
+      { dimension: 'unit', weight: 1, reason: 'the unit suite has been green for 20 cycles', evidence: 'curve' },
+    ]);
+  });
+
+  it('tells the reflection when the criterion is saturated, and how to propose the next generation', () => {
+    const { userPrompt, systemPrompt } = buildDreamPrompt({ ...input, saturated: { streak: 3, generation: 1 } });
+
+    expect(userPrompt).toMatch(/saturated for 3 consecutive cycles/);
+    expect(userPrompt).toMatch(/criterionProposals/);
+    expect(systemPrompt).toMatch(/at most 1 point/);
+  });
+});

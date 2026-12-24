@@ -272,6 +272,8 @@ function directionFixture(): { cwd: string; scratch: string } {
   writeFileSync(join(f.cwd, 'capabilities.json'), '["grep", "glob", "note"]');
   writeFileSync(join(f.cwd, 'fitness.mjs'), FITNESS_V3);
   writeFileSync(join(f.cwd, 'task.mjs'), TASK_V3());
+  mkdirSync(join(f.cwd, 'src/measure'), { recursive: true });
+  writeFileSync(join(f.cwd, 'src/measure/criterion.json'), readFileSync(join(process.cwd(), 'src/measure/criterion.json')));
   const git = (...args: string[]) => execFileSync('git', args, { cwd: f.cwd, stdio: 'pipe' });
   git('add', '-A');
   git('commit', '-q', '-m', 'round three fixture');
@@ -636,4 +638,88 @@ describe('the chain is reorganizable by a kept cycle', () => {
     expect(goal).toMatch(/src\/agent\/context\.ts/);
     expect(goal).toMatch(/kernel and the judging procedure are not/);
   });
+});
+
+// ---- the slow loop: the criterion changes through evidence, inertia and separation ----
+
+const FITNESS_BY_CRITERION = `
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { writeFileSync, mkdtempSync } from 'node:fs/promises' === undefined ? {} : {};
+const caps = JSON.parse(readFileSync('capabilities.json', 'utf8'));
+const mk = (id) => ({ id, passed: caps.includes(id), outcome: 'x', verified: caps.includes(id), iterations: 2, reason: '' });
+const human = ['grep', 'glob', 'note'].map(mk); const dir = 'src/measure/authored';
+const authoredIds = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.task.json')).map((f) => f.replace('.task.json', '')).sort() : [];
+const authored = authoredIds.map(mk); const results = [...human, ...authored];
+const critIndex = process.argv.indexOf('--criterion');
+let crit = { dimensions: [{ name: 'human', weight: 4, target: 1 }, { name: 'authored', weight: 3, target: 3 }, { name: 'unit', weight: 2, target: 1 }, { name: 'probes', weight: 1, target: 1 }] };
+if (critIndex >= 0) crit = JSON.parse(readFileSync(process.argv[critIndex + 1], 'utf8'));
+const w = (n) => crit.dimensions.find((d) => d.name === n).weight;
+const t = (n) => crit.dimensions.find((d) => d.name === n).target;
+const hs = human.filter((r) => r.passed).length, as = authored.filter((r) => r.passed).length;
+const score = w('human') * (hs / 3) + w('authored') * Math.min(1, as / t('authored')) + w('unit') + w('probes');
+console.log(JSON.stringify({ score, humanSuccessRate: hs / 3, authoredSucceeded: as, unitPassed: true, probeSuccessRate: 1, authoredIds, probeResults: [], summary: { total: results.length, succeeded: hs + as, successRate: 0.9, results } }));
+`;
+const DREAM_WITH_CRITERION = JSON.stringify({
+  directions: [
+    { id: 'repo-map', aspiration: 'one-call repository map', rationale: 'exploration dominates', evidence: 'wp1', expectedDimension: 'iterations', taskHint: 'one call lists the module tree' },
+  ],
+  weaknesses: [],
+  uncertainties: [],
+  criterionProposals: [
+    { dimension: 'unit', weight: 1, reason: 'the unit suite has been green throughout', evidence: 'curve: unitPassed true on every entry' },
+    { dimension: 'probes', weight: 2, reason: 'probes catch what the unit suite misses', evidence: 'probe failures reverted two cycles' },
+  ],
+});
+
+describe('the slow loop', () => {
+  it('queues a criterion proposal from a reflection, confirms it after the confirmation period, and applies it only if it separates', async () => {
+    const f = directionFixture();
+    writeFileSync(join(f.cwd, 'fitness.mjs'), FITNESS_BY_CRITERION);
+    gitIn(f.cwd, 'add', '-A');
+    gitIn(f.cwd, 'commit', '-q', '-m', 'criterion-aware fitness');
+    const provider = new ScriptedProvider([
+      reply(DREAM_WITH_CRITERION),
+      callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: REPO_MAP_TASK }),
+      reply('DONE'),
+      callTool('file-write', { path: 'capabilities.json', content: '["grep", "glob", "note", "repo-map"]' }),
+      reply('DONE'),
+      reply(EMPTY_DREAM_JSON),
+    ]);
+
+    const result = await runSelfImprovementLoop({ ...v3Options(f, provider), cycles: 4, confirmationCycles: 2 });
+
+    const history = (await readJsonl(join(f.scratch, 'criterion-history.jsonl'))) as Array<Record<string, unknown>>;
+    expect(history.map((entry) => entry.status)).toEqual(['proposed', 'applied']);
+    expect(history[1]?.separation).toMatchObject({ now: 8, former: 7 });
+    const criterion = JSON.parse(readFileSync(join(f.cwd, 'src/measure/criterion.json'), 'utf8'));
+    expect(criterion.generation).toBe(2);
+    expect(criterion.dimensions.find((d: { name: string }) => d.name === 'unit').weight).toBe(1);
+    expect(gitIn(f.cwd, 'log', '--pretty=%s')).toContain('criterion: generation 2');
+    expect(gitIn(f.cwd, 'status', '--porcelain').trim()).toBe('');
+    expect(result.criterionGenerations).toBe(2);
+  }, 90_000);
+
+  it('rejects a proposal that breaks inertia, and one the former self would pass just as well', async () => {
+    const f = directionFixture();
+    // A fitness that ignores what the agent gained: now and the former self score alike.
+    const flat = FITNESS_BY_CRITERION.replace("caps.includes(id)", "true").replace("const as = authored.filter((r) => r.passed).length", "const as = 0");
+    writeFileSync(join(f.cwd, 'fitness.mjs'), flat);
+    gitIn(f.cwd, 'add', '-A');
+    gitIn(f.cwd, 'commit', '-q', '-m', 'flat fitness');
+    const provider = new ScriptedProvider([
+      reply(DREAM_WITH_CRITERION),
+      callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: REPO_MAP_TASK }),
+      reply('DONE'),
+      reply(EMPTY_DREAM_JSON),
+    ]);
+
+    await runSelfImprovementLoop({ ...v3Options(f, provider), cycles: 4, confirmationCycles: 2 });
+
+    const history = (await readJsonl(join(f.scratch, 'criterion-history.jsonl'))) as Array<Record<string, unknown>>;
+    expect(history.map((entry) => entry.status)).toEqual(['proposed', 'rejected']);
+    expect(String(history[1]?.reason)).toMatch(/separat/);
+    expect(JSON.parse(readFileSync(join(f.cwd, 'src/measure/criterion.json'), 'utf8')).generation).toBe(1);
+    const lessons = await loadLessons(join(f.scratch, 'lessons.jsonl'));
+    expect(lessons.some((lesson) => /criterion proposal rejected/.test(lesson.detail))).toBe(true);
+  }, 90_000);
 });
