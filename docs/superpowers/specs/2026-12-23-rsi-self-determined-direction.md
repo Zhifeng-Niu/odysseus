@@ -1,8 +1,9 @@
 # Odysseus — 第三轮：自主进化方向（设计稿）
 
 **Date**: 2026-12-23
-**Status**: Draft — 待审定
+**Status**: Implemented — 按推荐值建成并 live 运行中（2026-12-23/24）
 **Extends**: [2026-12-23-rsi-centered-redesign.md](./2026-12-23-rsi-centered-redesign.md)。本文收紧其 §1.3 的判据②：**"提案由引擎生成"不等于"方向由自己确定"**——前两轮 live 验证的是执行循环，不是递归。
+**下一轮**：[2026-12-24-rsi-chain-reorganization.md](./2026-12-24-rsi-chain-reorganization.md)——链路本身成为可重组对象，判定在两个时间尺度上演变，定义权靠饱和与分离赢得；本文的冻结协议在那里从"绝对"变为"分代"。
 
 ---
 
