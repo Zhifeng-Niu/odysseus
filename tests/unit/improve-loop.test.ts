@@ -484,6 +484,7 @@ console.log(JSON.stringify({ id, passed, reason: passed ? '' : 'not capable or t
 // ---- round four: the chain as data ------------------------------------------------
 
 import { DEFAULT_CHAIN, validateChain, loadChain, type Chain } from '../../src/improve/chain-schema.js';
+import { implementationGoal as implementationGoalFor } from '../../src/improve/self-improve-loop.js';
 
 describe('chain schema', () => {
   it('accepts the default chain and the one shipped in the repo', async () => {
@@ -601,5 +602,38 @@ describe('the kernel executes the chain', () => {
     expect(result.stopped).toBe('no-proposals');
     const lessons = await loadLessons(join(f.scratch, 'lessons.jsonl'));
     expect(lessons.some((lesson) => /stage reflect crashed: reflect exploded/.test(lesson.detail))).toBe(true);
+  });
+});
+
+describe('the chain is reorganizable by a kept cycle', () => {
+  it('a cycle that edits chain.json as part of its gain is obeyed from the next cycle on', async () => {
+    const f = directionFixture();
+    const noReflect = { ...DEFAULT_CHAIN, cycle: ['measure', 'select', 'act', 'record'] };
+    const provider = new ScriptedProvider([
+      reply(DREAM_REPO_MAP),
+      callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: REPO_MAP_TASK }),
+      reply('DONE'),
+      callTool('file-write', { path: 'capabilities.json', content: '["grep", "glob", "note", "repo-map"]' }),
+      callTool('file-write', { path: 'src/chain/chain.json', content: JSON.stringify(noReflect) }),
+      reply('DONE'),
+      // If the next cycle still reflected, this reply would be consumed as a dream.
+      reply(EMPTY_DREAM_JSON),
+    ]);
+
+    const result = await runSelfImprovementLoop({ ...v3Options(f, provider), cycles: 3 });
+
+    expect(result.entries[0]?.verdict).toBe('improved');
+    expect(JSON.parse(readFileSync(join(f.cwd, 'src/chain/chain.json'), 'utf8')).cycle).not.toContain('reflect');
+    expect(result.reflections).toBe(1);
+    expect(gitIn(f.cwd, 'status', '--porcelain').trim()).toBe('');
+  }, 60_000);
+
+  it('tells an implementing waypoint that the chain is its to reorganize, and names what is not', () => {
+    const f = directionFixture();
+    void f;
+    const goal = implementationGoalFor('x', { id: 'x', goal: 'g', steps: [], acceptance: {} });
+    expect(goal).toMatch(/src\/chain\/chain\.json/);
+    expect(goal).toMatch(/src\/agent\/context\.ts/);
+    expect(goal).toMatch(/kernel and the judging procedure are not/);
   });
 });
