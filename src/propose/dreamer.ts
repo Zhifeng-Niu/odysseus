@@ -1,5 +1,6 @@
 import type { LLMProvider } from '../llm/provider.js';
 import type { Lesson } from './lessons.js';
+import { isDimensionName, type WeightProposal } from '../measure/criterion.js';
 import { formatExperienceForPrompt, type ExperienceSummary } from './experience.js';
 import {
   addUncertainty,
@@ -25,6 +26,8 @@ export interface DreamResult {
   /** Weaknesses in the self-model that this reflection's evidence disproved. */
   resolvedWeaknesses: readonly string[];
   uncertainties: readonly string[];
+  /** Proposed changes to the criterion: what counts as better. Slow-loop material. */
+  criterionProposals: readonly WeightProposal[];
 }
 
 export interface DreamInput {
@@ -33,6 +36,10 @@ export interface DreamInput {
   lessons: readonly Lesson[];
   /** The protected identity contract: what the agent is for and must not become otherwise. */
   identityContract?: string;
+  /** Set when the criterion can no longer tell better from the same. */
+  saturated?: { streak: number; generation: number };
+  /** The criterion as it stands, so proposals can name what they would move. */
+  criterion?: string;
 }
 
 const MAX_DIRECTIONS = 3;
@@ -51,10 +58,12 @@ Every direction must:
 Prefer directions grounded in observed cost, repetition or failure: expensive exploration, repeated mistakes, capabilities you lacked. Do not propose abstract self-improvement. At most ${MAX_DIRECTIONS} directions. If you have nothing grounded to propose, return empty lists.
 The self-model may list weaknesses that newer evidence disproves: name those in resolvedWeaknesses so they are retired.
 
-Respond with JSON only, in this shape:
-{"directions":[{"id":"kebab-case-id","aspiration":"what you could do","rationale":"why it matters","evidence":"where you saw it","expectedDimension":"iterations|tokens|success rate|other","taskHint":"one sentence: the task that fails now"}],"weaknesses":["observed weakness"],"resolvedWeaknesses":["a listed weakness this evidence disproves"],"uncertainties":["open question"]}`;
+You may also propose changes to the criterion — what counts as better — in criterionProposals. Rules: name a dimension, move its weight by at most 1 point (the weights must still sum to 10), raise a target only for a dimension that already meets its current one, and cite evidence. A proposal is applied only after a confirmation period and only if the new criterion is met by you and not by your former self.
 
-const EMPTY_DREAM: DreamResult = { directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [] };
+Respond with JSON only, in this shape:
+{"directions":[{"id":"kebab-case-id","aspiration":"what you could do","rationale":"why it matters","evidence":"where you saw it","expectedDimension":"iterations|tokens|success rate|other","taskHint":"one sentence: the task that fails now"}],"weaknesses":["observed weakness"],"resolvedWeaknesses":["a listed weakness this evidence disproves"],"uncertainties":["open question"],"criterionProposals":[{"dimension":"human|authored|unit|probes","weight":5,"reason":"why this matters more now","evidence":"where you saw it"}]}`;
+
+const EMPTY_DREAM: DreamResult = { directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [], criterionProposals: [] };
 
 export function buildDreamPrompt(input: DreamInput): { systemPrompt: string; userPrompt: string } {
   const sections: string[] = [];
@@ -63,6 +72,14 @@ export function buildDreamPrompt(input: DreamInput): { systemPrompt: string; use
   }
   sections.push(formatExperienceForPrompt(input.experience));
   sections.push(`Self-model:\n${formatSelfModel(input.selfModel)}`);
+  if (input.criterion) sections.push(`Criterion (generation ${input.saturated?.generation ?? 'current'}, what counts as better):\n${input.criterion}`);
+  if (input.saturated) {
+    sections.push(
+      `Your criterion has been saturated for ${input.saturated.streak} consecutive cycles: every dimension is at its target, so it can no longer tell better from the same. ` +
+        'Propose the next generation in criterionProposals: a higher target for a dimension that meets its current one, or a weight move. ' +
+        'It will be applied only if you meet it and your former self does not.'
+    );
+  }
   if (input.lessons.length > 0) {
     sections.push(
       `Lessons (most recent last):\n${input.lessons
@@ -97,7 +114,25 @@ export function parseDream(
     weaknesses: stringList(json.weaknesses),
     resolvedWeaknesses: stringList(json.resolvedWeaknesses),
     uncertainties: stringList(json.uncertainties),
+    criterionProposals: criterionProposals(json.criterionProposals),
   };
+}
+
+function criterionProposals(value: unknown): WeightProposal[] {
+  if (!Array.isArray(value)) return [];
+  const out: WeightProposal[] = [];
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null) continue;
+    const record = item as Record<string, unknown>;
+    const dimension = text(record.dimension);
+    const weight = typeof record.weight === 'number' ? record.weight : undefined;
+    const target = typeof record.target === 'number' ? record.target : undefined;
+    const reason = text(record.reason);
+    const evidence = text(record.evidence);
+    if (!isDimensionName(dimension) || (weight === undefined && target === undefined) || reason === '' || evidence === '') continue;
+    out.push({ dimension, ...(weight !== undefined ? { weight } : {}), ...(target !== undefined ? { target } : {}), reason, evidence });
+  }
+  return out;
 }
 
 export async function reflect(provider: LLMProvider, input: DreamInput): Promise<DreamResult> {

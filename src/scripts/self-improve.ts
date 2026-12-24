@@ -27,7 +27,8 @@ import { curveSummary, readCurve, type CurveEntry } from '../improve/rsi-curve.j
 import { readJsonl } from '../trace/jsonl.js';
 import type { TraceEvent } from '../trace/events.js';
 import { runCycles } from '../improve/run-cycles.js';
-import { runSelfImprovementLoop } from '../improve/self-improve-loop.js';
+import { runSelfImprovementLoop, type LoopResult } from '../improve/self-improve-loop.js';
+import type { CriterionHistoryEntry } from '../improve/slow-loop.js';
 import { measureInRepo } from '../measure/measure-in-repo.js';
 import { BASELINE_TASKS, EXPECTED_GAP_IDS } from '../measure/baseline-tasks.js';
 import { EXPECTED_GAP_PROBE_IDS } from '../measure/probes.js';
@@ -128,6 +129,8 @@ async function main(): Promise<void> {
   const seedEvents = (await Promise.all(args.experience.map(loadTrace))).flat();
 
   let entries: readonly CurveEntry[];
+  let criterionHistory: readonly CriterionHistoryEntry[] = [];
+  let criterionGeneration = 1;
   if (args.goals.length > 0) {
     entries = await runCycles({
       cwd: args.cwd,
@@ -164,6 +167,8 @@ async function main(): Promise<void> {
       ...(seedEvents.length > 0 ? { seedEvents } : {}),
     });
     entries = result.entries;
+    criterionHistory = result.criterionHistory ?? [];
+    criterionGeneration = result.criterionGenerations ?? 1;
     console.log(`loop stopped: ${result.stopped}${result.measureError ? ` — ${result.measureError}` : ''}`);
   }
 
@@ -178,6 +183,14 @@ async function main(): Promise<void> {
       `neutral=${summary.neutral} rejected=${summary.rejected} failed=${summary.failed} ` +
       `netDelta=${summary.netDelta.toFixed(3)} bestStreak=${summary.bestStreak}`
   );
+  if (criterionHistory.length > 0) {
+    console.log(`── criterion: generation ${criterionGeneration} in force`);
+    for (const entry of criterionHistory) {
+      const moves = entry.proposals.map((proposal) => `${proposal.dimension}${proposal.weight !== undefined ? `→${proposal.weight}` : ''}${proposal.target !== undefined ? ` target ${proposal.target}` : ''}`).join(', ');
+      const sep = entry.separation ? ` (now ${entry.separation.now.toFixed(3)} vs former ${entry.separation.former.toFixed(3)})` : '';
+      console.log(`  [${entry.status}] cycle ${entry.cycle}: ${moves}${sep}${entry.reason ? ` — ${entry.reason}` : ''}`);
+    }
+  }
   if (trace) await trace.flush();
 }
 

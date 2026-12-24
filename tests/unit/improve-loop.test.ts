@@ -644,7 +644,6 @@ describe('the chain is reorganizable by a kept cycle', () => {
 
 const FITNESS_BY_CRITERION = `
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
-import { writeFileSync, mkdtempSync } from 'node:fs/promises' === undefined ? {} : {};
 const caps = JSON.parse(readFileSync('capabilities.json', 'utf8'));
 const mk = (id) => ({ id, passed: caps.includes(id), outcome: 'x', verified: caps.includes(id), iterations: 2, reason: '' });
 const human = ['grep', 'glob', 'note'].map(mk); const dir = 'src/measure/authored';
@@ -702,7 +701,7 @@ describe('the slow loop', () => {
   it('rejects a proposal that breaks inertia, and one the former self would pass just as well', async () => {
     const f = directionFixture();
     // A fitness that ignores what the agent gained: now and the former self score alike.
-    const flat = FITNESS_BY_CRITERION.replace("caps.includes(id)", "true").replace("const as = authored.filter((r) => r.passed).length", "const as = 0");
+    const flat = FITNESS_BY_CRITERION.replace("caps.includes(id)", "true").replace("as = authored.filter((r) => r.passed).length", "as = 0");
     writeFileSync(join(f.cwd, 'fitness.mjs'), flat);
     gitIn(f.cwd, 'add', '-A');
     gitIn(f.cwd, 'commit', '-q', '-m', 'flat fitness');

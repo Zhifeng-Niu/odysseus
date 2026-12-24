@@ -48,6 +48,10 @@ export const DEFAULT_CRITERION: Criterion = {
 
 const NAMES: readonly string[] = ['human', 'authored', 'unit', 'probes'];
 
+export function isDimensionName(value: string): value is DimensionName {
+  return NAMES.includes(value);
+}
+
 export type CriterionValidation =
   | { ok: true; criterion: Criterion }
   | { ok: false; problems: string[] };
@@ -63,7 +67,7 @@ export function validateCriterion(raw: unknown): CriterionValidation {
   const seen = new Set<string>();
   let sum = 0;
   for (const dimension of dimensions) {
-    if (!NAMES.includes(String(dimension?.name))) problems.push(`unknown dimension ${String(dimension?.name)}`);
+    if (!isDimensionName(String(dimension?.name))) problems.push(`unknown dimension ${String(dimension?.name)}`);
     if (seen.has(String(dimension?.name))) problems.push(`duplicate dimension ${String(dimension?.name)}`);
     seen.add(String(dimension?.name));
     if (typeof dimension?.weight !== 'number' || dimension.weight < 0) problems.push(`${String(dimension?.name)} weight must be a non-negative number`);

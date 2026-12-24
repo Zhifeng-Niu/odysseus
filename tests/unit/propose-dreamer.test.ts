@@ -127,8 +127,8 @@ describe('parseDream', () => {
   it('extracts JSON from fenced prose and survives malformed output with an empty dream', () => {
     const fenced = 'Here is my reflection:\n```json\n' + JSON.stringify(goodDream) + '\n```\nThanks.';
     expect(parseDream(fenced, ['hello-file']).directions).toHaveLength(2);
-    expect(parseDream('not json at all')).toEqual({ directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [] });
-    expect(parseDream('{"directions": "oops", "weaknesses": 3}')).toEqual({ directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [] });
+    expect(parseDream('not json at all')).toEqual({ directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [], criterionProposals: [] });
+    expect(parseDream('{"directions": "oops", "weaknesses": 3}')).toEqual({ directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [], criterionProposals: [] });
   });
 });
 
@@ -150,7 +150,7 @@ describe('reflect', () => {
       complete: async () => Promise.reject(new Error('GLM API 500')),
     };
 
-    await expect(reflect(broken, input)).resolves.toEqual({ directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [] });
+    await expect(reflect(broken, input)).resolves.toEqual({ directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [], criterionProposals: [] });
   });
 });
 

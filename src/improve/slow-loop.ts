@@ -1,0 +1,171 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileNoThrow } from '../util/exec.js';
+import { appendJsonl, readJsonl } from '../trace/jsonl.js';
+import type { FitnessMeasurement } from '../measure/fitness-script.js';
+import {
+  applyWeightProposals,
+  type Criterion,
+  type DimensionReadings,
+  type WeightProposal,
+} from '../measure/criterion.js';
+import { withWorktree } from './task-revision.js';
+
+/**
+ * The slow loop: the criterion changes on a longer time-scale than the
+ * things it judges. A reflection's proposal is queued with evidence, waits a
+ * confirmation period, and is applied only if the next generation separates
+ * — the agent meets it and its former self (the commit the proposal was made
+ * from) does not. Nothing else may write the criterion.
+ */
+export type CriterionStatus = 'proposed' | 'applied' | 'rejected';
+
+export interface CriterionHistoryEntry {
+  ts: string;
+  generation: number;
+  status: CriterionStatus;
+  proposals: readonly WeightProposal[];
+  cycle: number;
+  /** The commit the proposal was made from: the former self it must beat. */
+  baseRef: string;
+  reason?: string;
+  separation?: { now: number; former: number };
+}
+
+export interface SlowLoopDeps {
+  cwd: string;
+  historyPath: string;
+  criterionPath: string;
+  measure(extraArgs: readonly string[]): Promise<FitnessMeasurement>;
+  measureAt(ref: string, extraArgs: readonly string[]): Promise<FitnessMeasurement>;
+  lesson(detail: string): Promise<unknown>;
+  confirmationCycles: number;
+}
+
+/** A score within a hair of ten: the criterion can no longer tell better from the same. */
+export function saturated(before: FitnessMeasurement): boolean {
+  return before.score >= 9.999;
+}
+
+export function readings(before: FitnessMeasurement): DimensionReadings {
+  return {
+    human: before.humanSuccessRate,
+    authored: before.authoredSucceeded,
+    unit: before.unitPassed ? 1 : 0,
+    probes: before.probeSuccessRate,
+  };
+}
+
+export async function readHistory(path: string): Promise<CriterionHistoryEntry[]> {
+  const lines = await readJsonl(path);
+  return lines.filter(isEntry);
+}
+
+export async function queueProposals(
+  deps: SlowLoopDeps,
+  proposals: readonly WeightProposal[],
+  context: { cycle: number; baseRef: string; generation: number }
+): Promise<boolean> {
+  if (proposals.length === 0) return false;
+  await appendJsonl(deps.historyPath, {
+    ts: new Date().toISOString(),
+    generation: context.generation,
+    status: 'proposed',
+    proposals,
+    cycle: context.cycle,
+    baseRef: context.baseRef,
+  } satisfies CriterionHistoryEntry);
+  return true;
+}
+
+export async function confirmDue(
+  deps: SlowLoopDeps,
+  context: { cycle: number; current: Criterion; readings: DimensionReadings }
+): Promise<{ criterion: Criterion; changed: boolean }> {
+  let current = context.current;
+  let changed = false;
+  const history = await readHistory(deps.historyPath);
+  // The history is append-only: a proposal is settled when a later entry
+  // with the same cycle and base carries a verdict.
+  const settled = new Set(history.filter((entry) => entry.status !== 'proposed').map(settlementKey));
+  for (const entry of history) {
+    if (entry.status !== 'proposed' || settled.has(settlementKey(entry))) continue;
+    if (context.cycle - entry.cycle < deps.confirmationCycles) continue;
+    const verdict = applyWeightProposals(current, entry.proposals, context.readings);
+    if (!verdict.ok) {
+      await settle(deps, entry, 'rejected', verdict.reason);
+      continue;
+    }
+    const candidate = verdict.criterion;
+    const separation = await separate(deps, candidate, entry.baseRef);
+    if (separation === null || separation.now <= separation.former) {
+      const reason =
+        separation === null
+          ? 'the candidate criterion could not be measured'
+          : `does not separate: now ${separation.now.toFixed(3)}, former self ${separation.former.toFixed(3)}`;
+      await settle(deps, entry, 'rejected', reason);
+      continue;
+    }
+    await writeFile(deps.criterionPath, `${JSON.stringify(candidate, null, 2)}\n`, 'utf8');
+    const reasons = entry.proposals.map((proposal) => proposal.reason).join('; ');
+    await execFileNoThrow('git', ['add', '--', deps.criterionPath], { cwd: deps.cwd });
+    await execFileNoThrow('git', ['commit', '-m', `criterion: generation ${candidate.generation} — ${reasons}`], { cwd: deps.cwd });
+    await appendJsonl(deps.historyPath, {
+      ts: new Date().toISOString(),
+      generation: candidate.generation,
+      status: 'applied',
+      proposals: entry.proposals,
+      cycle: context.cycle,
+      baseRef: entry.baseRef,
+      reason: reasons,
+      separation: { now: separation.now, former: separation.former },
+    } satisfies CriterionHistoryEntry);
+    await deps.lesson(`criterion proposal applied as generation ${candidate.generation}: ${reasons} (now ${separation.now.toFixed(3)} vs former ${separation.former.toFixed(3)})`);
+    current = candidate;
+    changed = true;
+  }
+  return { criterion: current, changed };
+}
+
+async function settle(deps: SlowLoopDeps, entry: CriterionHistoryEntry, status: CriterionStatus, reason: string): Promise<void> {
+  await appendJsonl(deps.historyPath, { ...entry, ts: new Date().toISOString(), status, reason } satisfies CriterionHistoryEntry);
+  await deps.lesson(`criterion proposal rejected: ${reason}`);
+}
+
+/** Measures the candidate on the current tree and on the former self; null if either measurement dies. */
+async function separate(
+  deps: SlowLoopDeps,
+  candidate: Criterion,
+  baseRef: string
+): Promise<{ now: number; former: number } | null> {
+  const dir = await mkdtemp(join(tmpdir(), 'odysseus-criterion-'));
+  const file = join(dir, 'criterion.json');
+  try {
+    await writeFile(file, JSON.stringify(candidate), 'utf8');
+    const now = await deps.measure(['--criterion', file]).then(
+      (measurement) => measurement.score,
+      () => null
+    );
+    const former = await deps.measureAt(baseRef, ['--criterion', file]).then(
+      (measurement) => measurement.score,
+      () => null
+    );
+    if (now === null || former === null) return null;
+    return { now, former };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+function settlementKey(entry: CriterionHistoryEntry): string {
+  return `${entry.cycle}|${entry.baseRef}|${JSON.stringify(entry.proposals)}`;
+}
+
+function isEntry(value: unknown): value is CriterionHistoryEntry {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Partial<CriterionHistoryEntry>;
+  return typeof record.status === 'string' && Array.isArray(record.proposals) && typeof record.baseRef === 'string';
+}
+
+export { withWorktree };

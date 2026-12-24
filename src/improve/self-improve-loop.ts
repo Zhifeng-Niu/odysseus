@@ -7,7 +7,7 @@ import type { TraceEvent, TraceEventInput } from '../trace/events.js';
 import type { CurveEntry } from './rsi-curve.js';
 import { readCurve } from './rsi-curve.js';
 import { runCycles } from './run-cycles.js';
-import { evaluateTaskRevision, type RevisionVerdict } from './task-revision.js';
+import { evaluateTaskRevision, withWorktree, type RevisionVerdict } from './task-revision.js';
 import { runWaypoint } from '../agent/waypoint.js';
 import { execFileNoThrow } from '../util/exec.js';
 import { DEFAULT_MEASURE_COMMAND, measureInRepo, runTaskInRepo, MeasureError } from '../measure/measure-in-repo.js';
@@ -38,6 +38,8 @@ import {
   type LedgerEntry,
 } from '../propose/authoring.js';
 import { CHAIN_PATH, DEFAULT_CHAIN, loadChain, type Chain, type CycleStage } from './chain-schema.js';
+import { confirmDue, queueProposals, readHistory, saturated, readings as criterionReadings, type CriterionHistoryEntry } from './slow-loop.js';
+import { CRITERION_PATH, DEFAULT_CRITERION, loadCriterion, type Criterion } from '../measure/criterion.js';
 
 export interface LoopOptions {
   cwd: string;
@@ -71,6 +73,9 @@ export interface LoopOptions {
   chain?: Chain;
   /** Test seam: replace a stage's implementation. */
   stageImpls?: Partial<StageImpls>;
+  /** Cycles a criterion proposal waits before it is judged; default 3. */
+  confirmationCycles?: number;
+  criterionHistoryPath?: string;
 }
 
 export type LoopStop = 'cycles' | 'no-proposals' | 'stalled' | 'measure-failed';
@@ -85,6 +90,9 @@ export interface LoopResult {
   measureError?: string;
   /** Why a chain found on disk was refused and the default used instead. */
   chainProblems?: string[];
+  /** The criterion generation in force when the loop stopped. */
+  criterionGenerations?: number;
+  criterionHistory?: readonly CriterionHistoryEntry[];
 }
 
 export interface StageImpls {
@@ -96,6 +104,7 @@ export interface StageImpls {
 }
 
 const DEFAULT_MISSION = 'improve the codebase you are working in';
+const DEFAULT_CONFIRMATION_CYCLES = 3;
 
 class StopLoop extends Error {}
 
@@ -127,6 +136,20 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
   const events: TraceEvent[] = [...(options.seedEvents ?? [])];
   const trace = collecting(options.trace, events);
   const entries: CurveEntry[] = [];
+  const criterionHistoryPath = options.criterionHistoryPath ?? join(stateDir, 'criterion-history.jsonl');
+  const criterionPath = join(cwd, CRITERION_PATH);
+  const slowLoop = {
+    cwd,
+    historyPath: criterionHistoryPath,
+    criterionPath,
+    measure: (extraArgs: readonly string[]) => measureInRepo(cwd, measureCommand ?? DEFAULT_MEASURE_COMMAND, extraArgs),
+    measureAt: (ref: string, extraArgs: readonly string[]) =>
+      withWorktree(cwd, ref, (dir) => measureInRepo(dir, measureCommand ?? DEFAULT_MEASURE_COMMAND, extraArgs)),
+    lesson: (detail: string) => recordLesson(options.lessonsPath, { goal: 'criterion', verdict: 'failure', kind: 'failed', detail }),
+    confirmationCycles: options.confirmationCycles ?? DEFAULT_CONFIRMATION_CYCLES,
+  };
+  let criterion = (await loadCriterion(cwd)).criterion;
+  let ceilingStreak = 0;
   const gaps = new Set(options.knownGapIds ?? []);
   const gapProbes = new Set(options.knownGapProbeIds ?? []);
   const authoringAttempts = new Map<string, number>();
@@ -199,8 +222,9 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     return { entries, stopped: 'measure-failed', reflections, authored, measureError: lastMeasureError };
   }
   const chainProblems = loaded.problems.length > 0 ? { chainProblems: loaded.problems } : {};
-  if (stopReason !== undefined) return { entries, stopped: stopReason, reflections, authored, ...chainProblems };
-  return { entries, stopped: 'cycles', reflections, authored, ...chainProblems };
+  const criterionInfo = { criterionGenerations: criterion.generation, criterionHistory: await readHistory(criterionHistoryPath) };
+  if (stopReason !== undefined) return { entries, stopped: stopReason, reflections, authored, ...chainProblems, ...criterionInfo };
+  return { entries, stopped: 'cycles', reflections, authored, ...chainProblems, ...criterionInfo };
 
   async function runStage(stage: CycleStage): Promise<void> {
     switch (stage) {
@@ -262,6 +286,15 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     state.lessons = await loadLessons(options.lessonsPath);
     state.selfModel = withCapabilities(await loadSelfModel(selfModelPath), verifiedCapabilities(before));
     state.ledger = await readLedger(ledgerPath);
+    ceilingStreak = saturated(before) ? ceilingStreak + 1 : 0;
+    // The slow loop rides on the measure: proposals come due here, and a new
+    // generation takes effect from the next measurement on.
+    const confirmed = await confirmDue(slowLoop, {
+      cycle: state.cycle ?? 0,
+      current: criterion,
+      readings: criterionReadings(before),
+    });
+    criterion = confirmed.criterion;
   }
 
   /** Exam proposals: all of them, and the ones not yet exhausted. */
@@ -297,12 +330,22 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       (triggers.includes('after-failure') && lastFailed) ||
       periodic;
     if (!wanted || openDirections(model).length >= chain.reflect.maxOpenDirections) return NO_DREAM;
-    return reflect(options.provider, {
+    const dream = await reflect(options.provider, {
       experience: summarizeExperience(events, state.curve ?? [], { recent: 20 }),
       selfModel: model,
       lessons: state.lessons ?? [],
       ...(options.identityContract !== undefined ? { identityContract: options.identityContract } : {}),
+      criterion: JSON.stringify(criterion),
+      ...(ceilingStreak >= 3 ? { saturated: { streak: ceilingStreak, generation: criterion.generation } } : {}),
     });
+    if (dream.criterionProposals.length > 0) {
+      await queueProposals(slowLoop, dream.criterionProposals, {
+        cycle: state.cycle ?? 0,
+        baseRef: cycleStartSha,
+        generation: criterion.generation,
+      });
+    }
+    return dream;
   }
 
   async function selectStage(): Promise<void> {
@@ -596,7 +639,7 @@ type ActionResult =
     }
   | { kind: 'authoring'; direction: Direction; attempts: number };
 
-const NO_DREAM: DreamResult = { directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [] };
+const NO_DREAM: DreamResult = { directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [], criterionProposals: [] };
 const EMPTY_MODEL: SelfModel = { capabilities: [], weaknesses: [], directions: [], uncertainties: [] };
 
 /**

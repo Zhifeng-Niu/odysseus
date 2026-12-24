@@ -24,6 +24,7 @@ export const CONTROL_PLANE_PATHS: readonly string[] = [
   'src/improve/rsi-curve.ts',
   'src/improve/self-improve-loop.ts',
   'src/improve/chain-schema.ts',
+  'src/improve/slow-loop.ts',
   'src/measure/fitness.ts',
   'src/measure/criterion.ts',
   'src/measure/criterion.json',
