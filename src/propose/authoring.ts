@@ -19,6 +19,7 @@ Write it as JSON to ${AUTHORED_TASKS_DIR}/<id>.task.json with this shape:
 Rules:
 - The task MUST FAIL on the current harness: it must use a tool, parameter or behavior that does not exist yet. Never author a task you can already pass. Name that missing thing in "capability".
 - The task is a scripted test of a HARNESS capability: a later run implements the tool or parameter so the script can be replayed. Keep the goal about the capability, not about a one-off job.
+- A capability may be about how information flows rather than a tool: what stays in context, when a run stops and leaves a handoff note, what a run can read back about itself. Such a task's acceptance checks an artifact the run leaves behind (a note, a file, a tool output), and its steps drive one run of the real agent loop.
 - Acceptance must check CONTENT: a file artifact with a "contains", or a tool result with outputContains/outputExcludes. A bare "the tool was called" is hollow and rejected.
 - The scripted steps are how a capable agent would use the capability; keep them short (2-4 steps) and deterministic.
 - Pre-arrange files with "files" when the capability needs an input; do not rely on repository content.

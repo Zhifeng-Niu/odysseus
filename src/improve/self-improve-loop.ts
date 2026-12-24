@@ -162,6 +162,21 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     state.action = undefined;
     state.result = undefined;
     cycleStartSha = (await execFileNoThrow('git', ['rev-parse', 'HEAD'], { cwd })).stdout.trim();
+    if (!options.chain) {
+      // A kept cycle may have reorganized the chain; obey it from here on.
+      const reloaded = await loadChain(cwd);
+      if (reloaded.problems.length > 0) {
+        await recordLesson(options.lessonsPath, {
+          goal: 'chain.json',
+          verdict: 'failure',
+          kind: 'failed',
+          detail: `chain.json rejected, keeping the last good chain: ${reloaded.problems.join('; ')}`,
+        });
+      } else {
+        chain = reloaded.chain;
+        lastGoodChain = chain;
+      }
+    }
     try {
       for (const stage of chain.cycle) {
         trace.record({ type: 'stage', stage });
@@ -590,11 +605,12 @@ const EMPTY_MODEL: SelfModel = { capabilities: [], weaknesses: [], directions: [
  * edits on the repo three times, each "succeeding" while the scripted task
  * kept failing for want of the capability.
  */
-function implementationGoal(taskId: string, task: AuthoredTaskData): string {
+export function implementationGoal(taskId: string, task: AuthoredTaskData): string {
   return [
     `Make the authored task "${taskId}" pass.`,
     'This task is a scripted test of the HARNESS, not a job to perform: a scripted provider replays its steps (tool calls with exact arguments) and its acceptance checks the results.',
     'Do NOT perform the edits yourself on this repository. Make the harness able to run the script: add or extend the tool or parameter the steps use, with unit tests, and register new tools in src/tools/default-registry.ts.',
+    'When the task is about how information flows, the chain is yours to reorganize: src/chain/chain.json (stages, order, triggers, budgets, verify layers) and the policy modules src/agent/context.ts and src/agent/budget.ts. The kernel and the judging procedure are not.',
     `Missing capability: ${task.capability ?? '(read the steps: the tool or parameter that errors today)'}`,
     `Task definition: ${JSON.stringify(task)}`,
     `Check with: npx tsx src/scripts/fitness.ts --task ${taskId}  (prints {"id","passed","reason"}; passed must become true)`,
