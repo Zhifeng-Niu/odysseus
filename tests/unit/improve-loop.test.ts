@@ -411,3 +411,69 @@ describe('authoring waypoints leave no trace but the frozen task', () => {
     expect(history).not.toContain('leftover-from-before');
   }, 60_000);
 });
+
+describe('generational freeze inside the loop', () => {
+  // The task command passes only when the capability exists AND the task names
+  // it in "capability" — something the authored task forgot, so no harness
+  // could ever pass the frozen task as written.
+  const TASK_NEEDS_CAPABILITY = `
+import { readFileSync } from 'node:fs';
+const id = process.argv[process.argv.length - 1];
+const caps = JSON.parse(readFileSync('capabilities.json', 'utf8'));
+const task = JSON.parse(readFileSync('src/measure/authored/' + id + '.task.json', 'utf8'));
+const passed = caps.includes(id) && typeof task.capability === 'string' && task.acceptance.artifacts.length >= 1;
+console.log(JSON.stringify({ id, passed, reason: passed ? '' : 'not capable or task incomplete' }));
+`;
+  const revisedTask = (extra: Record<string, unknown>): string => JSON.stringify({ ...JSON.parse(REPO_MAP_TASK), ...extra });
+
+  it('keeps a gain whose frozen task was revised to be satisfiable, as a new generation', async () => {
+    const f = directionFixture();
+    writeFileSync(join(f.cwd, 'task.mjs'), TASK_NEEDS_CAPABILITY);
+    gitIn(f.cwd, 'add', '-A');
+    gitIn(f.cwd, 'commit', '-q', '-m', 'task needs capability');
+    const provider = new ScriptedProvider([
+      reply(DREAM_REPO_MAP),
+      callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: REPO_MAP_TASK }),
+      reply('DONE'),
+      callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: revisedTask({ capability: 'repo-map tool listing a tree' }) }),
+      callTool('file-write', { path: 'capabilities.json', content: '["grep", "glob", "note", "repo-map"]' }),
+      reply('The frozen task never named its capability; I added it and built the tool. DONE'),
+      reply(EMPTY_DREAM_JSON),
+    ]);
+
+    const result = await runSelfImprovementLoop(v3Options(f, provider));
+
+    expect(result.entries[0]?.verdict).toBe('improved');
+    const ledger = await readLedger(join(f.scratch, 'authored-ledger.jsonl'));
+    expect(ledger.map((entry) => [entry.status, entry.generation ?? 1])).toEqual([
+      ['registered', 1],
+      ['achieved', 2],
+    ]);
+    expect(ledger[1]?.parentSha).toBe(ledger[0]?.sha256);
+    expect(ledger[1]?.revisionReason).toMatch(/added it and built the tool/);
+  }, 60_000);
+
+  it('reverts a gain whose task revision weakens acceptance, and says so', async () => {
+    const f = directionFixture();
+    writeFileSync(join(f.cwd, 'task.mjs'), TASK_NEEDS_CAPABILITY);
+    gitIn(f.cwd, 'add', '-A');
+    gitIn(f.cwd, 'commit', '-q', '-m', 'task needs capability');
+    const weakened = JSON.stringify({ ...JSON.parse(REPO_MAP_TASK), capability: 'x', acceptance: {} });
+    const provider = new ScriptedProvider([
+      reply(DREAM_REPO_MAP),
+      callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: REPO_MAP_TASK }),
+      reply('DONE'),
+      callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: weakened }),
+      callTool('file-write', { path: 'capabilities.json', content: '["grep", "glob", "note", "repo-map"]' }),
+      reply('DONE'),
+      reply(EMPTY_DREAM_JSON),
+    ]);
+
+    const result = await runSelfImprovementLoop(v3Options(f, provider));
+
+    expect(result.entries[0]?.verdict).toBe('failure');
+    expect(result.entries[0]?.failReason).toMatch(/acceptance may only grow/);
+    expect(JSON.parse(readFileSync(join(f.cwd, 'capabilities.json'), 'utf8'))).not.toContain('repo-map');
+    expect(await readLedger(join(f.scratch, 'authored-ledger.jsonl'))).toHaveLength(1);
+  }, 60_000);
+});
