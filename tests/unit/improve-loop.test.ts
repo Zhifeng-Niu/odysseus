@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runSelfImprovementLoop } from '../../src/improve/self-improve-loop.js';
+import { DEFAULT_CRITERION } from '../../src/measure/criterion.js';
 import { MeasureError, measureInRepo, runTaskInRepo } from '../../src/measure/measure-in-repo.js';
 import { measureFull } from '../../src/measure/fitness-script.js';
 import { createTraceRecorder } from '../../src/trace/recorder.js';
@@ -273,7 +274,11 @@ function directionFixture(): { cwd: string; scratch: string } {
   writeFileSync(join(f.cwd, 'fitness.mjs'), FITNESS_V3);
   writeFileSync(join(f.cwd, 'task.mjs'), TASK_V3());
   mkdirSync(join(f.cwd, 'src/measure'), { recursive: true });
-  writeFileSync(join(f.cwd, 'src/measure/criterion.json'), readFileSync(join(process.cwd(), 'src/measure/criterion.json')));
+  // A fixed criterion, not the repo's live one: the kernel's own tests must
+  // stay green through any generation the live run applies (seen live — a
+  // target rise turned this suite red, and the red unit score was then read
+  // as the agent's failure).
+  writeFileSync(join(f.cwd, 'src/measure/criterion.json'), `${JSON.stringify(DEFAULT_CRITERION, null, 2)}\n`);
   const git = (...args: string[]) => execFileSync('git', args, { cwd: f.cwd, stdio: 'pipe' });
   git('add', '-A');
   git('commit', '-q', '-m', 'round three fixture');
@@ -689,17 +694,14 @@ describe('the slow loop', () => {
 
     const history = (await readJsonl(join(f.scratch, 'criterion-history.jsonl'))) as Array<Record<string, unknown>>;
     expect(history.map((entry) => entry.status)).toEqual(['proposed', 'applied']);
-    // Under the repo's criterion (authored target 5): one gain pays 3 × 1/5 on top of 4+1+2.
-    expect(history[1]?.separation).toMatchObject({ now: 7.6, former: 7 });
+    // One gain pays 3 × 1/3 on top of 4 + 1 + 2 under the proposed weights.
+    expect(history[1]?.separation).toMatchObject({ now: 8, former: 7 });
     const criterion = JSON.parse(readFileSync(join(f.cwd, 'src/measure/criterion.json'), 'utf8'));
-    const startGeneration = JSON.parse(readFileSync(join(process.cwd(), 'src/measure/criterion.json'), 'utf8')).generation;
-    expect(criterion.generation).toBe(startGeneration + 1);
+    expect(criterion.generation).toBe(DEFAULT_CRITERION.generation + 1);
     expect(criterion.dimensions.find((d: { name: string }) => d.name === 'unit').weight).toBe(1);
-    expect(gitIn(f.cwd, 'log', '--pretty=%s')).toContain(`criterion: generation ${startGeneration + 1}`);
+    expect(gitIn(f.cwd, 'log', '--pretty=%s')).toContain(`criterion: generation ${DEFAULT_CRITERION.generation + 1}`);
     expect(gitIn(f.cwd, 'status', '--porcelain').trim()).toBe('');
-    expect(result.criterionGenerations).toBe(
-      JSON.parse(readFileSync(join(process.cwd(), 'src/measure/criterion.json'), 'utf8')).generation + 1
-    );
+    expect(result.criterionGenerations).toBe(DEFAULT_CRITERION.generation + 1);
   }, 90_000);
 
   it('rejects a proposal that breaks inertia, and one the former self would pass just as well', async () => {
@@ -722,7 +724,7 @@ describe('the slow loop', () => {
     expect(history.map((entry) => entry.status)).toEqual(['proposed', 'rejected']);
     expect(String(history[1]?.reason)).toMatch(/separat/);
     expect(JSON.parse(readFileSync(join(f.cwd, 'src/measure/criterion.json'), 'utf8')).generation).toBe(
-      JSON.parse(readFileSync(join(process.cwd(), 'src/measure/criterion.json'), 'utf8')).generation
+      DEFAULT_CRITERION.generation
     );
     const lessons = await loadLessons(join(f.scratch, 'lessons.jsonl'));
     expect(lessons.some((lesson) => /criterion proposal rejected/.test(lesson.detail))).toBe(true);
