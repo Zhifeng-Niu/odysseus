@@ -689,13 +689,17 @@ describe('the slow loop', () => {
 
     const history = (await readJsonl(join(f.scratch, 'criterion-history.jsonl'))) as Array<Record<string, unknown>>;
     expect(history.map((entry) => entry.status)).toEqual(['proposed', 'applied']);
-    expect(history[1]?.separation).toMatchObject({ now: 8, former: 7 });
+    // Under the repo's criterion (authored target 4): one gain pays 3 × 1/4 on top of 4+1+2.
+    expect(history[1]?.separation).toMatchObject({ now: 7.75, former: 7 });
     const criterion = JSON.parse(readFileSync(join(f.cwd, 'src/measure/criterion.json'), 'utf8'));
-    expect(criterion.generation).toBe(2);
+    const startGeneration = JSON.parse(readFileSync(join(process.cwd(), 'src/measure/criterion.json'), 'utf8')).generation;
+    expect(criterion.generation).toBe(startGeneration + 1);
     expect(criterion.dimensions.find((d: { name: string }) => d.name === 'unit').weight).toBe(1);
-    expect(gitIn(f.cwd, 'log', '--pretty=%s')).toContain('criterion: generation 2');
+    expect(gitIn(f.cwd, 'log', '--pretty=%s')).toContain(`criterion: generation ${startGeneration + 1}`);
     expect(gitIn(f.cwd, 'status', '--porcelain').trim()).toBe('');
-    expect(result.criterionGenerations).toBe(2);
+    expect(result.criterionGenerations).toBe(
+      JSON.parse(readFileSync(join(process.cwd(), 'src/measure/criterion.json'), 'utf8')).generation + 1
+    );
   }, 90_000);
 
   it('rejects a proposal that breaks inertia, and one the former self would pass just as well', async () => {
@@ -717,7 +721,9 @@ describe('the slow loop', () => {
     const history = (await readJsonl(join(f.scratch, 'criterion-history.jsonl'))) as Array<Record<string, unknown>>;
     expect(history.map((entry) => entry.status)).toEqual(['proposed', 'rejected']);
     expect(String(history[1]?.reason)).toMatch(/separat/);
-    expect(JSON.parse(readFileSync(join(f.cwd, 'src/measure/criterion.json'), 'utf8')).generation).toBe(1);
+    expect(JSON.parse(readFileSync(join(f.cwd, 'src/measure/criterion.json'), 'utf8')).generation).toBe(
+      JSON.parse(readFileSync(join(process.cwd(), 'src/measure/criterion.json'), 'utf8')).generation
+    );
     const lessons = await loadLessons(join(f.scratch, 'lessons.jsonl'));
     expect(lessons.some((lesson) => /criterion proposal rejected/.test(lesson.detail))).toBe(true);
   }, 90_000);
