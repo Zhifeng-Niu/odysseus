@@ -1,0 +1,40 @@
+{
+  "id": "sandbox-preflight-seed-check",
+  "direction": "sandbox-preflight-seed-check",
+  "goal": "On run start, before any exploration, run a chain verify-layer preflight that detects a mis-seeded sandbox (scripts/*.mjs and .odysseus/ fixtures absent) and aborts within the first few iterations, leaving a structured seed-report naming every missing seeded path instead of burning the ~100-iteration cap to an artifact-mismatch death.",
+  "capability": "run-start sandbox preflight in the chain's verify layer (preflight_seed_check) that inspects the seeded support fixtures before iteration 1 and writes a structured seed-report whose status names the sandbox mis-seeded and lists every missing seeded path (scripts/*.mjs, .odysseus/) so a mis-seeded make-pass fails fast",
+  "files": [],
+  "steps": [
+    {
+      "toolCalls": [
+        {
+          "id": "c1",
+          "type": "function",
+          "function": {
+            "name": "preflight_seed_check",
+            "arguments": "{\"reportPath\":\".odysseus/seed-report.json\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": ".odysseus/seed-report.json",
+        "contains": "mis-seeded"
+      },
+      {
+        "path": ".odysseus/seed-report.json",
+        "contains": "scripts/read-own-trace.mjs"
+      },
+      {
+        "path": ".odysseus/seed-report.json",
+        "contains": ".odysseus/"
+      }
+    ]
+  }
+}
