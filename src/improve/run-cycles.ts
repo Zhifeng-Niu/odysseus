@@ -1,6 +1,7 @@
 import type { LLMProvider } from '../llm/provider.js';
 import { runWaypoint } from '../agent/waypoint.js';
-import { verifyWaypoint, type AcceptanceSpec } from './verify.js';
+import type { ContextBudget } from '../agent/context.js';
+import { verifyWaypoint, type AcceptanceSpec, type VerifyLayer } from './verify.js';
 import { runSelfImprovementCycle } from './self-improve-core.js';
 import { rollbackTo } from './rollback.js';
 import { appendCurveEntry, type CurveEntry, type ProposalSource } from './rsi-curve.js';
@@ -51,6 +52,10 @@ export interface RunCyclesOptions {
   controlPlane?: boolean;
   /** LLM calls one waypoint may make before it is cut off (default 60). */
   maxIterations?: number;
+  /** Which verify layers judge a claimed success, and in what order. */
+  verifyLayers?: readonly VerifyLayer[];
+  /** Context budget handed to the waypoint runner. */
+  contextBudget?: ContextBudget;
   /** Marks the curve entry: a self-chosen direction verifying a frozen task. */
   origin?: 'exam' | 'direction';
   taskSha?: string;
@@ -96,12 +101,13 @@ async function runOneCycle(goal: string, options: RunCyclesOptions): Promise<Cur
           ...(options.mission !== undefined ? { mission: options.mission } : {}),
           ...(lessons.length > 0 ? { lessons } : {}),
           ...(options.maxIterations !== undefined ? { maxIterations: options.maxIterations } : {}),
+          ...(options.contextBudget !== undefined ? { contextBudget: options.contextBudget } : {}),
         });
         const acceptance = options.acceptance?.(waypointGoal);
         const report = await verifyWaypoint(
           run,
           { cwd, ...(acceptance ? { acceptance } : {}) },
-          traceOption
+          options.verifyLayers ? { ...traceOption, layers: options.verifyLayers } : traceOption
         );
         const failReason = report.reason ?? run.reason;
         return {

@@ -90,6 +90,8 @@ export function generateProposals(inputs: ProposalInputs): Proposal[] {
     // direction itself; as a lesson-retry they would re-run "Author a task"
     // as an implementation cycle, which can only fail.
     .filter((lesson) => !lesson.goal.startsWith(AUTHORING_GOAL_PREFIX))
+    // Kernel bookkeeping (a crashed stage, a refused chain) is not a goal to retry.
+    .filter((lesson) => !lesson.goal.startsWith('stage ') && lesson.goal !== 'chain.json')
     .filter((lesson) => !hasImproved(inputs.curve, lesson.goal))
     .filter((lesson) => !(inputs.passingIds ?? []).some((id) => lesson.goal.includes(`"${id}"`)))
     .filter((lesson) => retryCount(inputs.curve, lesson.goal) < MAX_RETRIES_PER_GOAL)

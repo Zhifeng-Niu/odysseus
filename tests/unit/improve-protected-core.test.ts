@@ -17,6 +17,8 @@ describe('protected core', () => {
       'src/improve/checkpoint.ts',
       'src/improve/run-cycles.ts',
       'src/improve/task-revision.ts',
+      'src/improve/self-improve-loop.ts',
+      'src/improve/chain-schema.ts',
       'src/measure/fitness.ts',
       'src/measure/baseline-tasks.ts',
       'src/measure/task-suite.ts',
@@ -43,13 +45,15 @@ describe('protected core', () => {
     expect(guardControlPlane(['src/agent/prompt.ts']).blocked).toBe(true);
   });
 
-  it('leaves capability files editable: tools, proposals, lessons, trace, utilities', () => {
+  it('leaves capability files editable: tools, proposals, lessons, trace, utilities — and the chain', () => {
     const result = guardControlPlane([
       'src/tools/file.ts',
       'src/tools/grep.ts',
       'src/propose/proposals.ts',
       'src/propose/lessons.ts',
-      'src/improve/self-improve-loop.ts',
+      'src/agent/context.ts',
+      'src/agent/budget.ts',
+      'src/chain/chain.json',
       'src/trace/recorder.ts',
       'src/util/exec.ts',
       'src/llm/glm.ts',

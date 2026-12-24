@@ -4,10 +4,12 @@
  * the fitness looks. Capability can grow freely; the control plane stays
  * under human review.
  *
- * The control plane is everything that decides what counts as an improvement:
- * the decision loop (runner, cycle state machine, verify, checkpoint and
- * rollback, the cycle runner), the exam (fitness definition, baseline tasks,
- * their runners), the guard itself, and the identity files.
+ * The kernel and the judging procedure: the executor that runs the chain
+ * (self-improve-loop), the chain's bounds (chain-schema), the cycle state
+ * machine, verify, checkpoint and rollback, the task-revision protocol, the
+ * exam (fitness definition, baseline tasks, their runners), the guard itself,
+ * and the identity files. The chain description (src/chain/chain.json) and the
+ * policy modules are NOT here: they are the agent's to reorganize.
  */
 export const CONTROL_PLANE_PATHS: readonly string[] = [
   'src/agent/waypoint.ts',
@@ -20,6 +22,8 @@ export const CONTROL_PLANE_PATHS: readonly string[] = [
   'src/improve/run-cycles.ts',
   'src/improve/task-revision.ts',
   'src/improve/rsi-curve.ts',
+  'src/improve/self-improve-loop.ts',
+  'src/improve/chain-schema.ts',
   'src/measure/fitness.ts',
   'src/measure/fitness-script.ts',
   'src/measure/measure-in-repo.ts',

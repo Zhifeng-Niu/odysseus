@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { LLMProvider } from '../llm/provider.js';
 import type { ToolRegistry } from '../tools/registry.js';
@@ -10,14 +10,14 @@ import { runCycles } from './run-cycles.js';
 import { evaluateTaskRevision, type RevisionVerdict } from './task-revision.js';
 import { runWaypoint } from '../agent/waypoint.js';
 import { execFileNoThrow } from '../util/exec.js';
-import { DEFAULT_MEASURE_COMMAND, measureInRepo, runTaskInRepo } from '../measure/measure-in-repo.js';
+import { DEFAULT_MEASURE_COMMAND, measureInRepo, runTaskInRepo, MeasureError } from '../measure/measure-in-repo.js';
 import type { FitnessMeasurement } from '../measure/fitness-script.js';
 import { authoredTaskPath, loadAuthoredTasks, type AuthoredTaskData } from '../measure/authored-tasks.js';
 import type { TaskCase } from '../measure/task-suite.js';
 import { generateProposals, type Proposal } from '../propose/proposals.js';
 import { loadLessons, recordLesson } from '../propose/lessons.js';
 import { summarizeExperience } from '../propose/experience.js';
-import { applyDream, reflect } from '../propose/dreamer.js';
+import { applyDream, reflect, type DreamResult } from '../propose/dreamer.js';
 import {
   formatSelfModelForPrompt,
   loadSelfModel,
@@ -37,6 +37,7 @@ import {
   validateAuthoredTask,
   type LedgerEntry,
 } from '../propose/authoring.js';
+import { CHAIN_PATH, DEFAULT_CHAIN, loadChain, type Chain, type CycleStage } from './chain-schema.js';
 
 export interface LoopOptions {
   cwd: string;
@@ -66,6 +67,10 @@ export interface LoopOptions {
   trace?: TraceRecorder;
   mission?: string;
   maxIterations?: number;
+  /** The chain to execute; without it the chain is read from the repo (src/chain/chain.json). */
+  chain?: Chain;
+  /** Test seam: replace a stage's implementation. */
+  stageImpls?: Partial<StageImpls>;
 }
 
 export type LoopStop = 'cycles' | 'no-proposals' | 'stalled' | 'measure-failed';
@@ -78,21 +83,27 @@ export interface LoopResult {
   authored: number;
   /** Why the loop stopped when a measurement died; absent otherwise. */
   measureError?: string;
+  /** Why a chain found on disk was refused and the default used instead. */
+  chainProblems?: string[];
 }
 
-const MAX_ATTEMPTS_PER_GOAL = 3;
-const MAX_AUTHORING_ATTEMPTS = 2;
-/** More open directions than this and reflection waits: dream them, then do them. */
-const MAX_OPEN_DIRECTIONS = 5;
-const DEFAULT_REFLECT_EVERY = 5;
+export interface StageImpls {
+  measure(): Promise<void>;
+  reflect(): Promise<DreamResult>;
+  select(): Promise<void>;
+  act(): Promise<void>;
+  record(): Promise<void>;
+}
+
 const DEFAULT_MISSION = 'improve the codebase you are working in';
 
+class StopLoop extends Error {}
+
 /**
- * The unattended loop, round three: measure → (reflect) → choose → self-edit
- * → keep or revert, with no human in the path. Exam proposals (regressions,
- * gaps, retries) come from the human baseline; directions come from the
- * agent's own reflection over its experience. A direction becomes real only
- * through a frozen task that failed before and passes after, unchanged.
+ * The kernel: it executes the chain stage by stage and protects the two
+ * stages that make a gain real — measure first, record after act. Everything
+ * in between is the chain's to say. A stage that crashes restores the last
+ * good chain and the tree it started from, and the loop goes on.
  */
 export async function runSelfImprovementLoop(options: LoopOptions): Promise<LoopResult> {
   const { cwd } = options;
@@ -101,8 +112,17 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
   const ledgerPath = options.ledgerPath ?? join(stateDir, 'authored-ledger.jsonl');
   const measureCommand = options.measureCommand;
   const taskCommand = options.taskCommand ?? measureCommand ?? DEFAULT_MEASURE_COMMAND;
-  const reflectEvery = options.reflectEvery ?? DEFAULT_REFLECT_EVERY;
   const measure = () => measureInRepo(cwd, measureCommand);
+
+  const loaded = options.chain ? { chain: options.chain, problems: [], fromDisk: false } : await loadChain(cwd);
+  let chain = loaded.chain;
+  if (options.reflectEvery !== undefined) {
+    chain = { ...chain, reflect: { ...chain.reflect, triggers: ['nothing-to-work-on', 'after-failure', `every:${options.reflectEvery}`] } };
+  }
+  if (options.maxIterations !== undefined) {
+    chain = { ...chain, act: { ...chain.act, maxIterations: options.maxIterations } };
+  }
+  let lastGoodChain = chain;
 
   const events: TraceEvent[] = [...(options.seedEvents ?? [])];
   const trace = collecting(options.trace, events);
@@ -110,23 +130,112 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
   const gaps = new Set(options.knownGapIds ?? []);
   const gapProbes = new Set(options.knownGapProbeIds ?? []);
   const authoringAttempts = new Map<string, number>();
+  const state: CycleState = {};
   let reflections = 0;
   let authored = 0;
   let lastFailed = false;
   let lastMeasureError: string | undefined;
+  let cycleStartSha = '';
 
+  if (loaded.problems.length > 0) {
+    await recordLesson(options.lessonsPath, {
+      goal: 'chain.json',
+      verdict: 'failure',
+      kind: 'failed',
+      detail: `chain.json rejected, default chain used: ${loaded.problems.join('; ')}`,
+    });
+  }
+
+  const impls: StageImpls = {
+    measure: measureStage,
+    reflect: reflectStage,
+    select: selectStage,
+    act: actStage,
+    record: recordStage,
+    ...options.stageImpls,
+  };
+
+  let stopReason: LoopStop | undefined;
   for (let cycle = 0; cycle < options.cycles; cycle += 1) {
-    let before: FitnessMeasurement;
+    state.cycle = cycle;
+    state.before = undefined;
+    state.action = undefined;
+    state.result = undefined;
+    cycleStartSha = (await execFileNoThrow('git', ['rev-parse', 'HEAD'], { cwd })).stdout.trim();
     try {
-      before = await measure();
+      for (const stage of chain.cycle) {
+        trace.record({ type: 'stage', stage });
+        try {
+          await runStage(stage);
+        } catch (err) {
+          if (err instanceof StopLoop) throw err;
+          await recover(stage, err);
+          break;
+        }
+      }
     } catch (err) {
-      // A measurement that dies (timeout under load) says nothing about the
-      // agent: stop cleanly with the curve intact instead of crashing.
-      lastMeasureError = err instanceof Error ? err.message : String(err);
+      if (!(err instanceof StopLoop)) throw err;
+      stopReason = err.message as LoopStop;
       break;
     }
+  }
+
+  if (lastMeasureError !== undefined) {
+    return { entries, stopped: 'measure-failed', reflections, authored, measureError: lastMeasureError };
+  }
+  const chainProblems = loaded.problems.length > 0 ? { chainProblems: loaded.problems } : {};
+  if (stopReason !== undefined) return { entries, stopped: stopReason, reflections, authored, ...chainProblems };
+  return { entries, stopped: 'cycles', reflections, authored, ...chainProblems };
+
+  async function runStage(stage: CycleStage): Promise<void> {
+    switch (stage) {
+      case 'measure':
+        return impls.measure();
+      case 'reflect':
+        return (async () => {
+          const dream = await impls.reflect();
+          if (dream === NO_DREAM) return;
+          state.selfModel = applyDream(state.selfModel ?? EMPTY_MODEL, dream);
+          reflections += 1;
+          await saveSelfModel(selfModelPath, state.selfModel);
+        })();
+      case 'select':
+        return impls.select();
+      case 'act':
+        return impls.act();
+      case 'record':
+        return impls.record();
+    }
+  }
+
+  async function recover(stage: CycleStage, err: unknown): Promise<void> {
+    const message = err instanceof Error ? err.message : String(err);
+    await recordLesson(options.lessonsPath, {
+      goal: `stage ${stage}`,
+      verdict: 'failure',
+      kind: 'failed',
+      detail: `stage ${stage} crashed: ${message}`,
+    });
+    // Back to the chain that worked and the tree the cycle started from.
+    await writeFile(join(cwd, CHAIN_PATH), `${JSON.stringify(lastGoodChain, null, 2)}\n`, 'utf8').catch(() => undefined);
+    if (cycleStartSha.length > 0) await restoreTree(cwd, cycleStartSha);
+    chain = lastGoodChain;
+    lastFailed = true;
+  }
+
+  // ---- stages -----------------------------------------------------------------------
+
+  async function measureStage(): Promise<void> {
+    try {
+      state.before = await measure();
+    } catch (err) {
+      // A measurement that dies (timeout under load) says nothing about the agent.
+      lastMeasureError = err instanceof MeasureError ? err.message : err instanceof Error ? err.message : String(err);
+      throw new StopLoop('measure failed');
+    }
+    const before = state.before;
     const authoredIds = before.authoredIds ?? [];
-    if (cycle === 0) {
+    if (state.cycle === 0) {
       for (const result of before.summary.results) {
         if (!result.passed && !authoredIds.includes(result.id)) gaps.add(result.id);
       }
@@ -134,82 +243,105 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
         if (!probe.passed) gapProbes.add(probe.id);
       }
     }
-    const curve = await readCurve(options.curvePath);
-    const lessons = await loadLessons(options.lessonsPath);
-    let selfModel = withCapabilities(await loadSelfModel(selfModelPath), verifiedCapabilities(before));
-    const ledger = await readLedger(ledgerPath);
+    state.curve = await readCurve(options.curvePath);
+    state.lessons = await loadLessons(options.lessonsPath);
+    state.selfModel = withCapabilities(await loadSelfModel(selfModelPath), verifiedCapabilities(before));
+    state.ledger = await readLedger(ledgerPath);
+  }
 
-    const examProposals = generateProposals({
+  /** Exam proposals: all of them, and the ones not yet exhausted. */
+  function examProposals(): { all: Proposal[]; live: Proposal[] } {
+    const before = state.before;
+    if (!before) return { all: [], live: [] };
+    const exam = generateProposals({
       summary: before.summary,
       tasks: options.tasks,
       knownGapIds: [...gaps],
-      lessons,
-      curve,
+      lessons: state.lessons ?? [],
+      curve: state.curve ?? [],
       probes: before.probeResults ?? [],
       knownGapProbeIds: [...gapProbes],
       passingIds: [
         ...before.summary.results.filter((result) => result.passed).map((result) => result.id),
         ...(before.probeResults ?? []).filter((probe) => probe.passed).map((probe) => probe.id),
       ],
-    }).filter((proposal) => !authoredIds.some((id) => proposal.goal.includes(`"${id}"`)));
-    const liveExam = examProposals.filter(
-      (proposal) => failedAttempts(curve, proposal.goal) < MAX_ATTEMPTS_PER_GOAL
-    );
-    // Reflect when there is nothing to work on, right after a failure (the
-    // richest moment), and every K cycles — never while a direction is still
-    // open or underway, which would only burn calls re-dreaming.
+    }).filter((proposal) => !(before.authoredIds ?? []).some((id) => proposal.goal.includes(`"${id}"`)));
+    const live = exam.filter((proposal) => failedAttempts(state.curve ?? [], proposal.goal) < chain.act.maxAttemptsPerGoal);
+    return { all: exam, live };
+  }
+
+  async function reflectStage(): Promise<DreamResult> {
+    const triggers = chain.reflect.triggers;
+    const exam = examProposals().live;
+    const model = state.selfModel ?? EMPTY_MODEL;
     const nothingToWorkOn =
-      liveExam.length === 0 && selfModel.directions.every((d) => d.status === 'achieved' || d.status === 'abandoned');
+      exam.length === 0 && model.directions.every((d) => d.status === 'achieved' || d.status === 'abandoned');
+    const periodic = triggers.some((trigger) => trigger.startsWith('every:') && (state.cycle ?? 0) > 0 && (state.cycle ?? 0) % Number(trigger.slice(6)) === 0);
+    const wanted =
+      (triggers.includes('nothing-to-work-on') && nothingToWorkOn) ||
+      (triggers.includes('after-failure') && lastFailed) ||
+      periodic;
+    if (!wanted || openDirections(model).length >= chain.reflect.maxOpenDirections) return NO_DREAM;
+    return reflect(options.provider, {
+      experience: summarizeExperience(events, state.curve ?? [], { recent: 20 }),
+      selfModel: model,
+      lessons: state.lessons ?? [],
+      ...(options.identityContract !== undefined ? { identityContract: options.identityContract } : {}),
+    });
+  }
 
-    const roomForDirections = openDirections(selfModel).length < MAX_OPEN_DIRECTIONS;
-    if ((nothingToWorkOn || lastFailed || (cycle > 0 && cycle % reflectEvery === 0)) && roomForDirections) {
-      const dream = await reflect(options.provider, {
-        experience: summarizeExperience(events, curve, { recent: 20 }),
-        selfModel,
-        lessons,
-        ...(options.identityContract !== undefined ? { identityContract: options.identityContract } : {}),
-      });
-      selfModel = applyDream(selfModel, dream);
-      reflections += 1;
-      await saveSelfModel(selfModelPath, selfModel);
-    }
-
-    const regressions = liveExam.filter((proposal) => proposal.origin === 'regression');
-    const registered = registeredDirections(selfModel, ledger);
-    const open = openDirections(selfModel);
-
-    if (regressions.length > 0) {
-      await examCycle(regressions[0]!, before, selfModel);
-      continue;
-    }
-    if (registered.length > 0) {
-      await directionCycle(registered[0]!, before, ledger, curve, selfModel);
-      continue;
-    }
-    if (liveExam.length > 0) {
-      await examCycle(liveExam[0]!, before, selfModel);
-      continue;
-    }
-    if (open.length > 0) {
-      await authoringCycle(open[0]!, before, ledger);
-      continue;
-    }
-    const unfinished = selfModel.directions.some((direction) => direction.status !== 'achieved');
-    return {
-      entries,
-      stopped: examProposals.length > 0 || unfinished ? 'stalled' : 'no-proposals',
-      reflections,
-      authored,
+  async function selectStage(): Promise<void> {
+    const model = state.selfModel ?? EMPTY_MODEL;
+    const { all, live: exam } = examProposals();
+    const candidates: Record<string, () => Action | undefined> = {
+      regression: () => {
+        const proposal = exam.find((candidate) => candidate.origin === 'regression');
+        return proposal ? { kind: 'exam', proposal } : undefined;
+      },
+      'direction-registered': () => {
+        const direction = registeredDirections(model, state.ledger ?? [])[0];
+        return direction ? { kind: 'direction', direction } : undefined;
+      },
+      exam: () => {
+        const proposal = exam[0];
+        return proposal ? { kind: 'exam', proposal } : undefined;
+      },
+      'direction-open': () => {
+        const direction = openDirections(model)[0];
+        return direction ? { kind: 'authoring', direction } : undefined;
+      },
     };
+    for (const source of chain.select.order) {
+      const action = candidates[source]?.();
+      if (action) {
+        state.action = action;
+        return;
+      }
+    }
+    const unfinished = model.directions.some((direction) => direction.status !== 'achieved');
+    throw new StopLoop(all.length > 0 || unfinished ? 'stalled' : 'no-proposals');
   }
 
-  if (lastMeasureError !== undefined) {
-    return { entries, stopped: 'measure-failed', reflections, authored, measureError: lastMeasureError };
+  async function actStage(): Promise<void> {
+    const action = state.action;
+    const before = state.before;
+    if (!action || !before) return;
+    if (action.kind === 'exam') state.result = await actExam(action.proposal, before);
+    else if (action.kind === 'direction') state.result = await actDirection(action.direction, before);
+    else state.result = await actAuthoring(action.direction);
   }
-  return { entries, stopped: 'cycles', reflections, authored };
 
-  async function examCycle(proposal: Proposal, before: FitnessMeasurement, selfModel: SelfModel): Promise<void> {
-    let measureCalls = 0;
+  async function recordStage(): Promise<void> {
+    const result = state.result;
+    if (!result || result.kind === 'none') return;
+    if (result.kind === 'exam') recordExam(result);
+    else if (result.kind === 'direction') await recordDirection(result);
+    else await recordAuthoring(result);
+  }
+
+  // ---- act --------------------------------------------------------------------------
+
+  async function actExam(proposal: Proposal, before: FitnessMeasurement): Promise<ActionResult> {
     const [entry] = await runCycles({
       cwd,
       goals: [proposal.goal],
@@ -218,36 +350,29 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       curvePath: options.curvePath,
       lessonsPath: options.lessonsPath,
       source: 'engine',
-      measure: async () => {
-        measureCalls += 1;
-        return measureCalls === 1 ? before : measure();
-      },
+      measure: measured(before),
       trace,
-      mission: missionWith(selfModel),
-      ...(options.maxIterations !== undefined ? { maxIterations: options.maxIterations } : {}),
+      mission: missionWith(state.selfModel ?? EMPTY_MODEL),
+      maxIterations: chain.act.maxIterations,
+      verifyLayers: chain.act.verifyLayers,
+      contextBudget: chain.act.contextBudget,
     });
     if (entry) entries.push(entry);
-    lastFailed = entry?.verdict !== 'improved';
+    return { kind: 'exam', entry };
   }
 
-  async function directionCycle(
-    direction: Direction,
-    before: FitnessMeasurement,
-    ledger: readonly LedgerEntry[],
-    curve: readonly CurveEntry[],
-    selfModel: SelfModel
-  ): Promise<void> {
+  async function actDirection(direction: Direction, before: FitnessMeasurement): Promise<ActionResult> {
     const taskId = direction.taskId ?? direction.id;
-    const frozen = latest(ledger, taskId);
+    const frozen = latest(state.ledger ?? [], taskId);
     const taskFile = await readAuthoredTaskFile(cwd, taskId);
     if (frozen === undefined || taskFile === null) {
       await setDirection(direction.id, 'abandoned');
-      return;
+      return { kind: 'none' };
     }
-    const startSha = (await execFileNoThrow('git', ['rev-parse', 'HEAD'], { cwd })).stdout.trim();
-    let measureCalls = 0;
     let after: FitnessMeasurement | undefined;
     let revision: RevisionVerdict | undefined;
+    const startSha = cycleStartSha;
+    const measureCycle = measured(before);
     const [entry] = await runCycles({
       cwd,
       goals: [implementationGoal(taskId, taskFile.data)],
@@ -280,53 +405,21 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
             };
       },
       measure: async () => {
-        measureCalls += 1;
-        if (measureCalls === 1) return before;
-        after = await measure();
-        return after;
+        const value = await measureCycle();
+        if (value !== before) after = value as FitnessMeasurement;
+        return value;
       },
       trace,
-      mission: missionWith(selfModel),
-      ...(options.maxIterations !== undefined ? { maxIterations: options.maxIterations } : {}),
+      mission: missionWith(state.selfModel ?? EMPTY_MODEL),
+      maxIterations: chain.act.maxIterations,
+      verifyLayers: chain.act.verifyLayers,
+      contextBudget: chain.act.contextBudget,
     });
     if (entry) entries.push(entry);
-    const kept = entry?.verdict === 'improved';
-    lastFailed = !kept;
-    if (!kept) {
-      // A retry must learn WHY the task still fails, not just "delta 0".
-      const reason = after?.summary.results.find((result) => result.id === taskId)?.reason;
-      await recordLesson(options.lessonsPath, {
-        goal: `Make the authored task "${taskId}" pass`,
-        verdict: 'failure',
-        kind: 'failed',
-        detail: `authored task still fails after the change: ${reason ?? 'no result'}`,
-      });
-    }
-    const attempts = curveCount(entries, frozen.sha256);
-    const acceptedRevision = kept && revision?.accepted ? revision : undefined;
-    await appendLedger(ledgerPath, {
-      ...frozen,
-      ...(acceptedRevision
-        ? {
-            sha256: acceptedRevision.newSha ?? frozen.sha256,
-            generation: acceptedRevision.generation,
-            parentSha: frozen.sha256,
-            revisionReason: acceptedRevision.reason,
-          }
-        : {}),
-      status: kept ? 'achieved' : attempts >= MAX_ATTEMPTS_PER_GOAL ? 'abandoned' : 'registered',
-      attempts,
-    });
-    await setDirection(direction.id, kept ? 'achieved' : attempts >= MAX_ATTEMPTS_PER_GOAL ? 'abandoned' : 'pursuing', {
-      taskId,
-    });
+    return { kind: 'direction', direction, taskId, frozen, entry, after, revision };
   }
 
-  async function authoringCycle(
-    direction: Direction,
-    before: FitnessMeasurement,
-    ledger: readonly LedgerEntry[]
-  ): Promise<void> {
+  async function actAuthoring(direction: Direction): Promise<ActionResult> {
     const attempts = (authoringAttempts.get(direction.id) ?? 0) + 1;
     authoringAttempts.set(direction.id, attempts);
     const goal =
@@ -344,20 +437,68 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       registry: options.registry,
       trace,
       mission: AUTHORING_RULES + (options.identityContract ? `\n\nIdentity contract:\n${options.identityContract}` : ''),
-      ...(options.maxIterations !== undefined ? { maxIterations: options.maxIterations } : {}),
+      maxIterations: chain.act.maxIterations,
+      contextBudget: chain.act.contextBudget,
     });
+    return { kind: 'authoring', direction, attempts };
+  }
 
+  // ---- record -----------------------------------------------------------------------
+
+  function recordExam(result: Extract<ActionResult, { kind: 'exam' }>): void {
+    lastFailed = result.entry?.verdict !== 'improved';
+  }
+
+  async function recordDirection(result: Extract<ActionResult, { kind: 'direction' }>): Promise<void> {
+    const { direction, taskId, frozen, entry, after, revision } = result;
+    const kept = entry?.verdict === 'improved';
+    lastFailed = !kept;
+    if (!kept) {
+      // A retry must learn WHY the task still fails, not just "delta 0".
+      const reason = after?.summary.results.find((r) => r.id === taskId)?.reason;
+      await recordLesson(options.lessonsPath, {
+        goal: `Make the authored task "${taskId}" pass`,
+        verdict: 'failure',
+        kind: 'failed',
+        detail: `authored task still fails after the change: ${reason ?? 'no result'}`,
+      });
+    }
+    const attempts = curveCount(entries, frozen.sha256);
+    const accepted = kept && revision?.accepted ? revision : undefined;
+    await appendLedger(ledgerPath, {
+      ...frozen,
+      ...(accepted
+        ? {
+            sha256: accepted.newSha ?? frozen.sha256,
+            generation: accepted.generation,
+            parentSha: frozen.sha256,
+            revisionReason: accepted.reason,
+          }
+        : {}),
+      status: kept ? 'achieved' : attempts >= chain.act.maxAttemptsPerGoal ? 'abandoned' : 'registered',
+      attempts,
+    });
+    await setDirection(
+      direction.id,
+      kept ? 'achieved' : attempts >= chain.act.maxAttemptsPerGoal ? 'abandoned' : 'pursuing',
+      { taskId }
+    );
+  }
+
+  async function recordAuthoring(result: Extract<ActionResult, { kind: 'authoring' }>): Promise<void> {
+    const { direction, attempts } = result;
+    const before = state.before;
+    if (!before) return;
+    const ledger = state.ledger ?? [];
     const known = new Set([...options.tasks.map((task) => task.id), ...ledger.map((entry) => entry.id)]);
     const { tasks: written } = await loadAuthoredTasks(cwd);
     const fresh = written.filter((task) => !known.has(task.id));
-    const passing = before.summary.results.filter((result) => result.passed).map((result) => result.id);
-    const failure = (reason: string) => abandonAuthoring(reason);
+    const passing = before.summary.results.filter((r) => r.passed).map((r) => r.id);
+    const failure = (reason: string) => abandonAuthoring(direction, attempts, reason);
     if (fresh.length !== 1) return failure(`expected exactly one new task file, found ${fresh.length}`);
     const raw = await readTaskRaw(cwd, fresh[0]!.id);
     const validation = validateAuthoredTask(raw, { existingIds: [...known], passingTaskIds: passing });
-    if (!validation.ok) {
-      return failure(`task ${fresh[0]!.id} is invalid: ${validation.problems.join('; ')}`);
-    }
+    if (!validation.ok) return failure(`task ${fresh[0]!.id} is invalid: ${validation.problems.join('; ')}`);
     const preCheck = await runTaskInRepo(cwd, validation.data.id, taskCommand);
     if (preCheck.passed) {
       return failure(`task ${validation.data.id} already passes: the capability exists, not a direction`);
@@ -377,19 +518,27 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     });
     authored += 1;
     await setDirection(direction.id, 'pursuing', { taskId: validation.data.id });
+  }
 
-    async function abandonAuthoring(reason: string): Promise<void> {
-      lastFailed = true;
-      await restoreTree(cwd);
-      await recordLesson(options.lessonsPath, {
-        goal: `Author a task for direction "${direction.id}"`,
-        verdict: 'failure',
-        kind: 'failed',
-        detail: `authoring attempt ${attempts} failed: ${reason}`,
-      });
-      const status = attempts >= MAX_AUTHORING_ATTEMPTS ? 'abandoned' : 'open';
-      await setDirection(direction.id, status);
-    }
+  async function abandonAuthoring(direction: Direction, attempts: number, reason: string): Promise<void> {
+    lastFailed = true;
+    await restoreTree(cwd);
+    await recordLesson(options.lessonsPath, {
+      goal: `Author a task for direction "${direction.id}"`,
+      verdict: 'failure',
+      kind: 'failed',
+      detail: `authoring attempt ${attempts} failed: ${reason}`,
+    });
+    const status = attempts >= chain.act.maxAuthoringAttempts ? 'abandoned' : 'open';
+    await setDirection(direction.id, status);
+  }
+
+  function measured(before: FitnessMeasurement): () => Promise<number | { score: number; unitPassed: boolean }> {
+    let calls = 0;
+    return async () => {
+      calls += 1;
+      return calls === 1 ? before : measure();
+    };
   }
 
   function missionWith(selfModel: SelfModel): string {
@@ -401,6 +550,39 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     await saveSelfModel(selfModelPath, withDirectionStatus(current, id, status, patch));
   }
 }
+
+interface CycleState {
+  cycle?: number;
+  before?: FitnessMeasurement | undefined;
+  curve?: readonly CurveEntry[] | undefined;
+  lessons?: Awaited<ReturnType<typeof loadLessons>> | undefined;
+  selfModel?: SelfModel | undefined;
+  ledger?: readonly LedgerEntry[] | undefined;
+  action?: Action | undefined;
+  result?: ActionResult | undefined;
+}
+
+type Action =
+  | { kind: 'exam'; proposal: Proposal }
+  | { kind: 'direction'; direction: Direction }
+  | { kind: 'authoring'; direction: Direction };
+
+type ActionResult =
+  | { kind: 'none' }
+  | { kind: 'exam'; entry: CurveEntry | undefined }
+  | {
+      kind: 'direction';
+      direction: Direction;
+      taskId: string;
+      frozen: LedgerEntry;
+      entry: CurveEntry | undefined;
+      after: FitnessMeasurement | undefined;
+      revision: RevisionVerdict | undefined;
+    }
+  | { kind: 'authoring'; direction: Direction; attempts: number };
+
+const NO_DREAM: DreamResult = { directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [] };
+const EMPTY_MODEL: SelfModel = { capabilities: [], weaknesses: [], directions: [], uncertainties: [] };
 
 /**
  * The implementing waypoint must change the harness, not perform the task.
@@ -481,6 +663,12 @@ async function readTaskRaw(cwd: string, id: string): Promise<unknown> {
   return JSON.parse(await readFile(authoredTaskPath(cwd, id), 'utf8')) as unknown;
 }
 
+/** Back to `ref`, nothing untracked: the only state a cycle may hand to the next one. */
+async function restoreTree(cwd: string, ref = 'HEAD'): Promise<void> {
+  await execFileNoThrow('git', ['reset', '--hard', ref], { cwd });
+  await execFileNoThrow('git', ['clean', '-fdq'], { cwd });
+}
+
 async function commitTask(cwd: string, id: string, direction: string, sha: string): Promise<void> {
   await execFileNoThrow('git', ['add', '--', authoredTaskPath(cwd, id)], { cwd });
   await execFileNoThrow('git', ['commit', '-m', `task: ${id} (authored for direction ${direction}, frozen ${sha.slice(0, 7)})`], {
@@ -488,10 +676,4 @@ async function commitTask(cwd: string, id: string, direction: string, sha: strin
   });
   // Anything else the authoring waypoint left behind goes: the task is the only artifact.
   await restoreTree(cwd);
-}
-
-/** Back to HEAD, nothing untracked: the only state a cycle may hand to the next one. */
-async function restoreTree(cwd: string): Promise<void> {
-  await execFileNoThrow('git', ['reset', '--hard', 'HEAD'], { cwd });
-  await execFileNoThrow('git', ['clean', '-fdq'], { cwd });
 }
