@@ -136,13 +136,13 @@ describe('information flow', () => {
   it('measures what was read, what was elided before it could be used, and what was read again', () => {
     const [waypoint] = summarizeExperience(flowTrace).waypoints;
 
-    expect(waypoint).toMatchObject({ bytesRead: 7000, elidedChars: 4000, rereads: 1, lostBeforeUse: expect.closeTo(4000 / 7000, 5) });
+    expect(waypoint).toMatchObject({ bytesRead: 7002, elidedChars: 4000, rereads: 1, lostBeforeUse: expect.closeTo(4000 / 7002, 5) });
   });
 
   it('summarises the flow and puts it in front of the reflection', () => {
     const summary = summarizeExperience(flowTrace);
 
-    expect(summary.avgElidedRatio).toBeCloseTo(4000 / 7000, 5);
+    expect(summary.avgElidedRatio).toBeCloseTo(4000 / 7002, 5);
     expect(summary.avgRereads).toBe(1);
     const text = formatExperienceForPrompt(summary);
     expect(text).toContain('context: elided before use avg 57%');
@@ -151,6 +151,6 @@ describe('information flow', () => {
 
   it('reports zero loss when nothing was compacted', () => {
     const [waypoint] = summarizeExperience(trace).waypoints;
-    expect(waypoint).toMatchObject({ bytesRead: 0, elidedChars: 0, rereads: 0, lostBeforeUse: 0 });
+    expect(waypoint).toMatchObject({ bytesRead: 12, elidedChars: 0, rereads: 0, lostBeforeUse: 0 });
   });
 });

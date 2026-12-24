@@ -1,7 +1,7 @@
 import type { ChatMessage, LLMProvider, LLMUsage } from '../llm/provider.js';
 import { createCheckpoint } from '../improve/checkpoint.js';
 import { buildSystemPrompt } from './prompt.js';
-import { compactHistory, DEFAULT_CONTEXT_BUDGET, type ContextBudget } from './context.js';
+import { compactHistory, DEFAULT_CONTEXT_BUDGET, toolResultChars, type ContextBudget } from './context.js';
 import { budgetExceeded } from './budget.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { ToolResult } from '../tools/types.js';
@@ -127,13 +127,13 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
     });
     if (overBudget !== null) return finish('failure', '', overBudget);
 
+    const view = compactHistory(history, options.contextBudget ?? DEFAULT_CONTEXT_BUDGET);
+    const beforeChars = toolResultChars(history);
+    const afterChars = toolResultChars(view);
+    if (afterChars < beforeChars) trace.record({ type: 'compacted', beforeChars, afterChars });
     let completion;
     try {
-      completion = await provider.complete('', {
-        systemPrompt,
-        history: compactHistory(history, options.contextBudget ?? DEFAULT_CONTEXT_BUDGET),
-        tools: specs,
-      });
+      completion = await provider.complete('', { systemPrompt, history: view, tools: specs });
     } catch (err) {
       return finish('failure', '', err instanceof Error ? err.message : String(err));
     }

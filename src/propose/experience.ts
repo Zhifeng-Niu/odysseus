@@ -14,6 +14,14 @@ export interface WaypointExperience {
   tokens: { input: number; output: number };
   /** A short vocabulary for why it failed; absent on success. */
   failureClass?: string;
+  /** Tool output the waypoint took in, in characters. */
+  bytesRead: number;
+  /** Tool output the context policy elided during the waypoint. */
+  elidedChars: number;
+  /** elided / read: how much of what came in was dropped before it could be used. */
+  lostBeforeUse: number;
+  /** Reads of a path the waypoint had already read. */
+  rereads: number;
 }
 
 export interface ExperienceSummary {
@@ -26,6 +34,9 @@ export interface ExperienceSummary {
   toolHistogram: Record<string, number>;
   /** Cycles kept on the curve: what actually worked. */
   keptGains: number;
+  /** Mean per-waypoint lostBeforeUse. */
+  avgElidedRatio: number;
+  avgRereads: number;
 }
 
 const DEFAULT_RECENT = 10;
@@ -56,6 +67,7 @@ export function summarizeExperience(
   let current: WaypointExperience | null = null;
   let mutated = false;
   let paths = new Set<string>();
+  let readPaths = new Set<string>();
 
   for (const event of events) {
     switch (event.type) {
@@ -69,7 +81,12 @@ export function summarizeExperience(
           filesTouched: 0,
           explorationCalls: 0,
           tokens: { input: 0, output: 0 },
+          bytesRead: 0,
+          elidedChars: 0,
+          lostBeforeUse: 0,
+          rereads: 0,
         };
+        readPaths = new Set();
         mutated = false;
         paths = new Set<string>();
         waypoints.push(current);
@@ -86,6 +103,13 @@ export function summarizeExperience(
       case 'tool-call':
         if (current) {
           current.toolCalls += 1;
+          if (event.tool === 'file-read') {
+            const readPath = pathOf(event.args);
+            if (readPath !== null) {
+              if (readPaths.has(readPath)) current.rereads += 1;
+              readPaths.add(readPath);
+            }
+          }
           current.toolHistogram[event.tool] = (current.toolHistogram[event.tool] ?? 0) + 1;
           if (MUTATING_TOOLS.has(event.tool)) {
             const path = pathOf(event.args);
@@ -101,6 +125,10 @@ export function summarizeExperience(
         }
         break;
       case 'tool-result':
+        if (current) current.bytesRead += event.summary.length;
+        break;
+      case 'compacted':
+        if (current) current.elidedChars += Math.max(0, event.beforeChars - event.afterChars);
         break;
       case 'waypoint-end':
         if (current) {
@@ -122,7 +150,12 @@ export function summarizeExperience(
   const failureCounts = new Map<string, number>();
   let iterations = 0;
   let exploration = 0;
+  let elidedRatio = 0;
+  let rereads = 0;
   for (const waypoint of window) {
+    if (waypoint.bytesRead > 0) waypoint.lostBeforeUse = waypoint.elidedChars / waypoint.bytesRead;
+    elidedRatio += waypoint.lostBeforeUse;
+    rereads += waypoint.rereads;
     if (waypoint.outcome === 'success') totals.succeeded += 1;
     else if (waypoint.outcome === 'failure') totals.failed += 1;
     else totals.abandoned += 1;
@@ -146,6 +179,8 @@ export function summarizeExperience(
     avgExplorationCalls: window.length > 0 ? exploration / window.length : 0,
     toolHistogram,
     keptGains: curve.filter((entry) => entry.verdict === 'improved').length,
+    avgElidedRatio: window.length > 0 ? elidedRatio / window.length : 0,
+    avgRereads: window.length > 0 ? rereads / window.length : 0,
   };
 }
 
@@ -160,6 +195,7 @@ export function formatExperienceForPrompt(summary: ExperienceSummary): string {
       `kept gains so far: ${summary.keptGains}, avg iterations: ${summary.avgIterations.toFixed(1)}, ` +
       `exploration calls before first write: avg ${summary.avgExplorationCalls.toFixed(1)}`,
     `tools used: ${tools}`,
+    `context: elided before use avg ${Math.round(summary.avgElidedRatio * 100)}% · rereads avg ${summary.avgRereads.toFixed(1)}`,
   ];
   if (summary.topFailureClasses.length > 0) {
     lines.push(`failure classes: ${summary.topFailureClasses.map((f) => `${f.reason}×${f.count}`).join(', ')}`);

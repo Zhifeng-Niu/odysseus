@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -253,11 +253,15 @@ describe('runWaypoint', () => {
 describe('compaction is observable', () => {
   it('records how much tool output each compaction elided', async () => {
     const cwd = repo();
+    const probe = repo();
     const traceDir = mkdtempSync(join(tmpdir(), 'odysseus-trace-'));
     dirs.push(traceDir);
     const tracePath = join(traceDir, 'events.jsonl');
     const trace = createTraceRecorder(tracePath);
-    writeFileSync(join(cwd, 'big.ts'), 'z'.repeat(400));
+    for (const dir of [cwd, probe]) writeFileSync(join(dir, 'big.ts'), 'z'.repeat(400));
+    // One read's result is the file plus its quarantine wrapper; measure, do not guess.
+    const sampled = await new FileReadTool().execute({ path: 'big.ts' }, { cwd: probe });
+    const one = sampled.ok ? sampled.value.length : 0;
     const provider = new ScriptedProvider([
       callTool('file-read', { path: 'big.ts' }, 'c1'),
       callTool('file-read', { path: 'big.ts' }, 'c2'),
@@ -272,15 +276,16 @@ describe('compaction is observable', () => {
       provider,
       registry: registry(),
       trace,
-      contextBudget: { maxToolResultChars: 1_000, keepRecentExchanges: 2 },
+      contextBudget: { maxToolResultChars: 1_500, keepRecentExchanges: 2 },
     });
     await trace.flush();
 
     const events = (await readJsonl(tracePath)) as Array<{ type: string; beforeChars?: number; afterChars?: number }>;
     const compactions = events.filter((event) => event.type === 'compacted');
+    expect(one).toBeGreaterThan(400);
     expect(compactions.length).toBeGreaterThan(0);
-    expect(compactions[0]?.beforeChars).toBe(600);
-    expect(compactions[0]?.afterChars).toBe(300);
-    expect(compactions.at(-1)?.afterChars).toBeLessThanOrEqual(1_000);
+    expect(compactions[0]?.beforeChars).toBe(3 * one);
+    expect(compactions[0]?.afterChars).toBeLessThan(3 * one);
+    expect(compactions[0]?.afterChars).toBeGreaterThanOrEqual(2 * one);
   });
 });

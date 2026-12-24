@@ -9,6 +9,7 @@ export type TraceEventInput =
   | { type: 'tool-call'; tool: string; args: string }
   | { type: 'tool-result'; tool: string; ok: boolean; summary: string }
   | { type: 'verify'; layer: string; verdict: 'pass' | 'fail'; detail: string }
+  | { type: 'compacted'; beforeChars: number; afterChars: number }
   | {
       type: 'waypoint-end';
       outcome: WaypointOutcome;
