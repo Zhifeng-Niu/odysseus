@@ -125,14 +125,45 @@ describe('runWaypoint', () => {
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a');
   });
 
-  it('accepts DONE anywhere in the final reply', async () => {
+  it('accepts DONE on its own final line, after a summary', async () => {
     const cwd = repo();
-    const provider = new ScriptedProvider([callTool('file-write', { path: 'a.txt', content: 'a' }), reply('All set — DONE.')]);
+    const provider = new ScriptedProvider([
+      callTool('file-write', { path: 'a.txt', content: 'a' }),
+      reply('Added a.txt with a test.\n\nDONE'),
+    ]);
 
     const run = await runWaypoint({ cwd, goal: 'add a.txt', provider, registry: registry() });
 
     expect(run.outcome).toBe('success');
     expect(run.iterations).toBe(2);
+  });
+
+  it('does not mistake a refusal that mentions DONE for a completion', async () => {
+    const cwd = repo();
+    const provider = new ScriptedProvider([
+      callTool('file-write', { path: 'a.txt', content: 'a' }),
+      reply('The working tree is unchanged, so claiming DONE would be a no-progress success.'),
+      reply('Still blocked.'),
+    ]);
+
+    const run = await runWaypoint({ cwd, goal: 'add a.txt', provider, registry: registry() });
+
+    expect(run.outcome).toBe('abandoned');
+    expect(run.reason).toBe('Still blocked.');
+  });
+
+  it('treats an explicit STOP as an immediate abandonment that carries the blocker', async () => {
+    const cwd = repo();
+    const provider = new ScriptedProvider([
+      callTool('file-write', { path: 'a.txt', content: 'a' }),
+      reply('STOP — blocker: the capability lives in a protected file; claiming DONE is not honest.'),
+    ]);
+
+    const run = await runWaypoint({ cwd, goal: 'add a.txt', provider, registry: registry() });
+
+    expect(run.outcome).toBe('abandoned');
+    expect(run.iterations).toBe(2);
+    expect(run.reason).toMatch(/^STOP — blocker: the capability lives/);
   });
 
   it('fails when the provider errors', async () => {
