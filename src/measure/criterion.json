@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "generation": 1,
+  "dimensions": [
+    { "name": "human", "weight": 4, "target": 1, "note": "pass rate on the human-written baseline" },
+    { "name": "authored", "weight": 3, "target": 3, "note": "self-authored gains, up to target" },
+    { "name": "unit", "weight": 2, "target": 1, "note": "unit suite green" },
+    { "name": "probes", "weight": 1, "target": 1, "note": "harness probes passing" }
+  ]
+}
