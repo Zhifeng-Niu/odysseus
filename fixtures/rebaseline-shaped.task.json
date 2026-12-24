@@ -1,0 +1,58 @@
+{
+  "id": "rebaseline-shaped-fixture",
+  "direction": "rebaseline-shaped-fixture",
+  "goal": "Reword note.txt so its final content matches the acceptance check (rebaseline shape: end state equals the seed).",
+  "capability": "example fixture used to exercise the authoring-path gradability lint",
+  "files": [
+    {
+      "path": "note.txt",
+      "content": "status: baseline\nowner: core-platform\n"
+    }
+  ],
+  "steps": [
+    {
+      "toolCalls": [
+        {
+          "id": "c1",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\": \"note.txt\", \"oldString\": \"status: baseline\", \"newString\": \"status: baseline\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "c2",
+          "type": "function",
+          "function": {
+            "name": "file-write",
+            "arguments": "{\"path\": \"scripts/patch.mjs\", \"content\": \"console.log('apply-rebaseline');\\n\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": "note.txt",
+        "contains": [
+          "status: baseline",
+          "owner: core-platform"
+        ]
+      },
+      {
+        "path": "scripts/patch.mjs",
+        "contains": [
+          "apply-rebaseline"
+        ]
+      }
+    ]
+  }
+}

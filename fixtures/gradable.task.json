@@ -1,0 +1,39 @@
+{
+  "id": "gradable-fixture",
+  "direction": "gradable-fixture",
+  "goal": "Bump the reported total so the final content differs from the seed.",
+  "capability": "example fixture used to exercise the authoring-path gradability lint",
+  "files": [
+    {
+      "path": "inputs/report.txt",
+      "content": "totals: 41\n"
+    }
+  ],
+  "steps": [
+    {
+      "toolCalls": [
+        {
+          "id": "c1",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+ "arguments": "{\"path\": \"inputs/report.txt\", \"oldString\": \"totals: 41\", \"newString\": \"totals: 42\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": "inputs/report.txt",
+        "contains": [
+          "totals: 42"
+        ]
+      }
+    ]
+  }
+}

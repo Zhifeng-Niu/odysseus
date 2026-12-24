@@ -7,6 +7,7 @@ import { GrepTool } from './grep.js';
 import { GlobTool } from './glob.js';
 import { TreeTool } from './tree.js';
 import { NoteTool } from './note.js';
+import { TaskLintTool } from './task-lint.js';
 import { UndoEditTool } from './undo.js';
 
 /** The agent's full toolset. New tools register here to become part of fitness. */
@@ -24,6 +25,7 @@ export function createDefaultRegistry(): ToolRegistry {
   registry.register(new GlobTool());
   registry.register(new TreeTool());
   registry.register(new NoteTool());
+  registry.register(new TaskLintTool());
   registry.register(new UndoEditTool());
   return registry;
 }
