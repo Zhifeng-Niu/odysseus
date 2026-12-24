@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   confirmDue,
+  firstGainParent,
   queueProposals,
   readHistory,
   saturationProposal,
@@ -129,3 +130,16 @@ function writeCriterion(dir: string, criterion: Criterion): void {
 }
 
 
+
+describe('firstGainParent', () => {
+  it('names the tree before the first kept self-authored gain: the former self a target rise must beat', () => {
+    const curve = [
+      { ts: 'a', proposal: 'p', verdict: 'failure' as const, fitnessBefore: 7 },
+      { ts: 'b', proposal: 'q', verdict: 'improved' as const, fitnessBefore: 7, delta: 1, origin: 'exam' as const, commit: 'e1' },
+      { ts: 'c', proposal: 'r', verdict: 'improved' as const, fitnessBefore: 8, delta: 1, origin: 'direction' as const, commit: 'd1' },
+      { ts: 'd', proposal: 's', verdict: 'improved' as const, fitnessBefore: 9, delta: 1, origin: 'direction' as const, commit: 'd2' },
+    ];
+    expect(firstGainParent(curve)).toBe('d1');
+    expect(firstGainParent(curve.slice(0, 2))).toBeNull();
+  });
+});

@@ -211,3 +211,22 @@ describe('generateProposals — stale retries', () => {
     expect(proposals[0]?.goal).toMatch(/Retry: Make the baseline task "tree-list" pass/);
   });
 });
+
+describe('generateProposals — direction lessons are not exam retries', () => {
+  it('never turns a failed authored-task lesson into a retry goal: the direction loop owns those', () => {
+    const proposals = generateProposals({
+      summary: summary(['hello-file', 'grep-search', 'glob-find']),
+      tasks,
+      knownGapIds: [],
+      lessons: [
+        lesson('Make the authored task "self-model-reconcile" pass', 'authored task still fails after the change: x'),
+        lesson('Author a task for direction "self-model-reconcile"', 'authoring attempt 2 failed: y'),
+        lesson('criterion', 'criterion proposal rejected: does not separate'),
+        lesson('stage reflect', 'stage reflect crashed'),
+      ],
+      curve: [],
+    });
+
+    expect(proposals).toEqual([]);
+  });
+});
