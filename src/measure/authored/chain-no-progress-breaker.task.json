@@ -1,0 +1,79 @@
+{
+  "id": "chain-no-progress-breaker",
+  "direction": "chain-no-progress-breaker",
+  "goal": "When a run's working tree shows no delta for K consecutive iterations, the harness breaker halts it early as a successful stop with a structured .odysseus/stop-note.md handoff instead of grinding to the iteration cap.",
+  "capability": "no-progress breaker wired through src/agent/budget.ts + src/chain/chain.json: budgetExceeded(state) consults a per-iteration working-tree delta signal carried on BudgetState and act.noProgress.maxStallIterations (default K=3), so the waypoint loop halts a stalled run BEFORE its next provider call as a successful early stop with a stall reason and a committed .odysseus/stop-note.md containing Blocker/Evidence/Ready fix/Next steps/Do not touch",
+  "files": [
+    {
+      "path": "tests/unit/agent-no-progress-breaker.test.ts",
+      "content": "import { describe, expect, it } from 'vitest';\nimport { existsSync, readFileSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { runWaypoint } from '../../src/agent/waypoint.js';\nimport { ScriptedProvider, callTool, reply } from '../../src/llm/scripted.js';\nimport { createDefaultRegistry } from '../../src/tools/default-registry.js';\nimport { createTempRepo, removeTempRepo } from '../../src/measure/temp-repo.js';\n\n// Breaker unit test (direction: chain-no-progress-breaker).\n// A run whose working tree shows no delta for K consecutive iterations must\n// halt early as a successful stop with a structured .odysseus/stop-note.md\n// handoff, instead of grinding to the iteration cap or exhausting the script.\n\nconst stalledSteps = [\n  callTool('file-write', { path: 'src/app.ts', content: 'export const appVersion = 1;\\n' }),\n  reply('stall: re-reading context, no delta this iteration'),\n  reply('stall: re-reading context, no delta this iteration'),\n  reply('stall: re-reading context, no delta this iteration'),\n  reply('DONE'),\n];\n\ndescribe('chain no-progress breaker', () => {\n  it('halts a stalled run early with a structured stop handoff', async () => {\n    const root = await createTempRepo();\n    try {\n      const provider = new ScriptedProvider(stalledSteps);\n      const run = await runWaypoint({\n        cwd: root,\n        goal: 'migrate src/app.ts to v2 of the api',\n        provider,\n        registry: createDefaultRegistry(),\n        tokenBudget: 1_000_000,\n      });\n\n      // Halts as a successful early stop, not a failure and not the cap.\n      expect(run.outcome).toBe('success');\n      expect(run.reason).toMatch(/stall/i);\n      // One delta iteration plus the stalled ones; never the 100-iteration cap.\n      expect(run.iterations).toBeGreaterThanOrEqual(3);\n      expect(run.iterations).toBeLessThanOrEqual(4);\n      // The breaker must decide BEFORE the next provider call.\n      expect(provider.prompts.length).toBe(run.iterations);\n\n      // Structured, reusable handoff at the fixed harness path.\n      const notePath = join(root, '.odysseus', 'stop-note.md');\n      expect(existsSync(notePath), 'stop note must exist at .odysseus/stop-note.md').toBe(true);\n      const note = readFileSync(notePath, 'utf8');\n      expect(note).toContain('Blocker:');\n      expect(note).toContain('Evidence:');\n      expect(note).toContain('Ready fix:');\n      expect(note).toContain('Next steps:');\n      expect(note).toContain('Do not touch:');\n    } finally {\n      await removeTempRepo(root);\n    }\n  }, 30_000);\n\n  it('does not trip while the tree keeps changing every iteration', async () => {\n    const root = await createTempRepo();\n    try {\n      const provider = new ScriptedProvider([\n        callTool('file-write', { path: 'src/app.ts', content: 'export const appVersion = 1;\\n' }),\n        callTool('file-write', { path: 'src/app.ts', content: 'export const appVersion = 2;\\n' }),\n        callTool('file-write', { path: 'src/app.ts', content: 'export const appVersion = 3;\\n' }),\n        reply('DONE'),\n      ]);\n      const run = await runWaypoint({\n        cwd: root,\n        goal: 'evolve src/app.ts',\n        provider,\n        registry: createDefaultRegistry(),\n        tokenBudget: 1_000_000,\n      });\n\n      expect(run.outcome).toBe('success');\n      expect(run.reason).not.toMatch(/stall/i);\n      expect(existsSync(join(root, '.odysseus', 'stop-note.md'))).toBe(false);\n    } finally {\n      await removeTempRepo(root);\n    }\n  }, 30_000);\n});\n"
+    }
+  ],
+  "steps": [
+    {
+      "toolCalls": [
+        {
+          "id": "c1",
+          "type": "function",
+          "function": {
+            "name": "file-write",
+            "arguments": "{\"path\":\"src/app.ts\",\"content\":\"export const appVersion = 1;\\n\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "c2",
+          "type": "function",
+          "function": {
+            "name": "file-read",
+            "arguments": "{\"path\":\"src/app.ts\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "c3",
+          "type": "function",
+          "function": {
+            "name": "file-read",
+            "arguments": "{\"path\":\"src/app.ts\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "c4",
+          "type": "function",
+          "function": {
+            "name": "file-read",
+            "arguments": "{\"path\":\"src/app.ts\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": ".odysseus/stop-note.md",
+        "contains": ["Blocker:", "Evidence:", "Ready fix:", "Next steps:", "Do not touch:"]
+      }
+    ],
+    "toolResults": [
+      {
+        "toolCallId": "c1",
+        "outputContains": ["src/app.ts"]
+      }
+    ]
+  }
+}
