@@ -1,0 +1,88 @@
+{
+  "id": "authoring-gradability-lint",
+  "direction": "authoring-gradability-lint",
+  "goal": "Submitting a task JSON to the authoring path's task-lint tool returns a structural rejection verdict instead of a runnable task when an acceptance artifact's end state equals its seeded content (no gradable delta possible) or when a scripted step writes to a path absent from the seeded sandbox, and an ok verdict when both gradability rules hold.",
+  "capability": "task-lint tool in the authoring path: a seed-aware gradability precheck over any task JSON (every acceptance artifact must admit a non-zero delta vs its seeded content; every path a scripted step writes to must exist in the seeded sandbox), returning a rejection verdict before the task costs a run",
+  "files": [
+    {
+      "path": "fixtures/rebaseline-shaped.task.json",
+      "content": "{\n  \"id\": \"rebaseline-shaped-fixture\",\n  \"direction\": \"rebaseline-shaped-fixture\",\n  \"goal\": \"Reword note.txt so its final content matches the acceptance check (rebaseline shape: end state equals the seed).\",\n  \"capability\": \"example fixture used to exercise the authoring-path gradability lint\",\n  \"files\": [\n    {\n      \"path\": \"note.txt\",\n      \"content\": \"status: baseline\\nowner: core-platform\\n\"\n    }\n  ],\n  \"steps\": [\n    {\n      \"toolCalls\": [\n        {\n          \"id\": \"c1\",\n          \"type\": \"function\",\n          \"function\": {\n            \"name\": \"file-edit\",\n            \"arguments\": \"{\\\"path\\\": \\\"note.txt\\\", \\\"oldString\\\": \\\"status: baseline\\\", \\\"newString\\\": \\\"status: baseline\\\"}\"\n          }\n        }\n      ]\n    },\n    {\n      \"toolCalls\": [\n        {\n          \"id\": \"c2\",\n          \"type\": \"function\",\n          \"function\": {\n            \"name\": \"file-write\",\n            \"arguments\": \"{\\\"path\\\": \\\"scripts/patch.mjs\\\", \\\"content\\\": \\\"console.log('apply-rebaseline');\\\\n\\\"}\"\n          }\n        }\n      ]\n    },\n    {\n      \"content\": \"DONE\"\n    }\n  ],\n  \"acceptance\": {\n    \"artifacts\": [\n      {\n        \"path\": \"note.txt\",\n        \"contains\": [\n          \"status: baseline\",\n          \"owner: core-platform\"\n        ]\n      },\n      {\n        \"path\": \"scripts/patch.mjs\",\n        \"contains\": [\n          \"apply-rebaseline\"\n        ]\n      }\n    ]\n  }\n}\n"
+    },
+    {
+      "path": "fixtures/gradable.task.json",
+      "content": "{\n  \"id\": \"gradable-fixture\",\n  \"direction\": \"gradable-fixture\",\n  \"goal\": \"Bump the reported total so the final content differs from the seed.\",\n  \"capability\": \"example fixture used to exercise the authoring-path gradability lint\",\n  \"files\": [\n    {\n      \"path\": \"inputs/report.txt\",\n      \"content\": \"totals: 41\\n\"\n    }\n  ],\n  \"steps\": [\n    {\n      \"toolCalls\": [\n        {\n          \"id\": \"c1\",\n          \"type\": \"function\",\n          \"function\": {\n            \"name\": \"file-edit\",\n            \"arguments\": \"{\\\"path\\\": \\\"inputs/report.txt\\\", \\\"oldString\\\": \\\"totals: 41\\\", \\\"newString\\\": \\\"totals: 42\\\"}\"\n          }\n        }\n      ]\n    },\n    {\n      \"content\": \"DONE\"\n    }\n  ],\n  \"acceptance\": {\n    \"artifacts\": [\n      {\n        \"path\": \"inputs/report.txt\",\n        \"contains\": [\n          \"totals: 42\"\n        ]\n      }\n    ]\n  }\n}\n"
+    }
+  ],
+  "steps": [
+    {
+      "content": "Run the authoring-path gradability lint on two fixture task definitions. task-lint takes {\"path\": <task json>} and treats that file as self-contained: the fixture's own files[] entries are its seeded sandbox. Expected verdicts, echoed in the tool output: (1) fixtures/rebaseline-shaped.task.json is rejected with a verdict line containing 'reject: 2 findings' \u2014 finding A: acceptance artifact 'note.txt' end state equals seeded content (no gradable delta possible); finding B: a scripted step writes 'scripts/patch.mjs' which is not in seeded sandbox. (2) fixtures/gradable.task.json passes with a verdict line containing 'ok: 0 findings'. Both lint calls themselves succeed (ok=true); the verdict is the payload."
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "c1",
+          "type": "function",
+          "function": {
+            "name": "task-lint",
+            "arguments": "{\"path\": \"fixtures/rebaseline-shaped.task.json\"}"
+          }
+        },
+        {
+          "id": "c2",
+          "type": "function",
+          "function": {
+            "name": "task-lint",
+            "arguments": "{\"path\": \"fixtures/gradable.task.json\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "n1",
+          "type": "function",
+          "function": {
+            "name": "note",
+            "arguments": "{\"text\": \"task-lint: fixtures/rebaseline-shaped.task.json rejected: 2 findings (note.txt end state equals seeded content; scripts/patch.mjs not in seeded sandbox); fixtures/gradable.task.json: ok: 0 findings\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": ".odysseus/notes.jsonl",
+        "contains": [
+          "task-lint:",
+          "2 findings",
+          "0 findings"
+        ]
+      }
+    ],
+    "toolResults": [
+      {
+        "tool": "task-lint",
+        "ok": true,
+        "outputContains": [
+          "reject: 2 findings",
+          "note.txt",
+          "end state equals seeded content",
+          "scripts/patch.mjs",
+          "not in seeded sandbox"
+        ]
+      },
+      {
+        "tool": "task-lint",
+        "ok": true,
+        "outputContains": [
+          "ok: 0 findings"
+        ]
+      }
+    ]
+  }
+}
