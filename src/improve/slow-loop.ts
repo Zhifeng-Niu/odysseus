@@ -27,11 +27,13 @@ export interface CriterionHistoryEntry {
   generation: number;
   status: CriterionStatus;
   proposals: readonly WeightProposal[];
+  /** The cycle the proposal was made in; verdicts copy it so one proposal settles once. */
   cycle: number;
   /** The commit the proposal was made from: the former self it must beat. */
   baseRef: string;
   reason?: string;
   separation?: { now: number; former: number };
+  confirmedCycle?: number;
 }
 
 export interface SlowLoopDeps {
@@ -154,6 +156,10 @@ export async function confirmDue(
       await settle(deps, entry, 'rejected', verdict.reason);
       continue;
     }
+    if (unchanged(verdict.criterion, current)) {
+      await settle(deps, entry, 'rejected', 'already in force: the proposal changes nothing');
+      continue;
+    }
     const candidate = verdict.criterion;
     const separation = await separate(deps, candidate, entry.baseRef);
     if (separation === null || separation.now <= separation.former) {
@@ -173,10 +179,13 @@ export async function confirmDue(
       generation: candidate.generation,
       status: 'applied',
       proposals: entry.proposals,
-      cycle: context.cycle,
+      // The proposal's own cycle, so the settlement key matches and the
+      // proposal is never settled twice.
+      cycle: entry.cycle,
       baseRef: entry.baseRef,
       reason: reasons,
       separation: { now: separation.now, former: separation.former },
+      confirmedCycle: context.cycle,
     } satisfies CriterionHistoryEntry);
     await deps.lesson(`criterion proposal applied as generation ${candidate.generation}: ${reasons} (now ${separation.now.toFixed(3)} vs former ${separation.former.toFixed(3)})`);
     current = candidate;
@@ -213,6 +222,14 @@ async function separate(
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+function unchanged(next: Criterion, current: Criterion): boolean {
+  if (next.dimensions.length !== current.dimensions.length) return false;
+  return next.dimensions.every((dimension) => {
+    const before = current.dimensions.find((candidate) => candidate.name === dimension.name);
+    return before !== undefined && before.weight === dimension.weight && before.target === dimension.target;
+  });
 }
 
 function settlementKey(entry: CriterionHistoryEntry): string {
