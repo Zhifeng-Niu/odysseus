@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   confirmDue,
   firstGainParent,
+  pendingOrApplied,
   queueProposals,
   readHistory,
   saturationProposal,
@@ -141,5 +142,29 @@ describe('firstGainParent', () => {
     ];
     expect(firstGainParent(curve)).toBe('d1');
     expect(firstGainParent(curve.slice(0, 2))).toBeNull();
+  });
+});
+
+describe('pendingOrApplied', () => {
+  const rise = [{ dimension: 'authored', target: 4, reason: 'saturation', evidence: 'x' }];
+
+  it('is false once the only matching proposal was rejected, so the kernel may propose again on a new base', () => {
+    const history = [
+      { ts: '1', generation: 1, status: 'proposed', proposals: rise, cycle: 2, baseRef: 'a' },
+      { ts: '2', generation: 1, status: 'rejected', proposals: rise, cycle: 5, baseRef: 'a', reason: 'does not separate' },
+    ];
+    expect(pendingOrApplied(history, rise)).toBe(false);
+  });
+
+  it('is true while a matching proposal is pending or has been applied', () => {
+    const pending = [{ ts: '1', generation: 1, status: 'proposed', proposals: rise, cycle: 2, baseRef: 'a' }];
+    const applied = [
+      ...pending,
+      { ts: '2', generation: 2, status: 'applied', proposals: rise, cycle: 5, baseRef: 'a', separation: { now: 9.25, former: 7 } },
+    ];
+    const other = [{ ts: '1', generation: 1, status: 'applied', proposals: [{ dimension: 'unit', weight: 1 }], cycle: 1, baseRef: 'a' }];
+    expect(pendingOrApplied(pending, rise)).toBe(true);
+    expect(pendingOrApplied(applied, rise)).toBe(true);
+    expect(pendingOrApplied(other, rise)).toBe(false);
   });
 });
