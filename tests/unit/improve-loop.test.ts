@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { runSelfImprovementLoop } from '../../src/improve/self-improve-loop.js';
 import { MeasureError, measureInRepo, runTaskInRepo } from '../../src/measure/measure-in-repo.js';
 import { measureFull } from '../../src/measure/fitness-script.js';
+import { createTraceRecorder } from '../../src/trace/recorder.js';
+import { readJsonl } from '../../src/trace/jsonl.js';
 import { loadLessons } from '../../src/propose/lessons.js';
 import { loadSelfModel } from '../../src/propose/self-model.js';
 import { readLedger } from '../../src/propose/authoring.js';
@@ -477,4 +479,127 @@ console.log(JSON.stringify({ id, passed, reason: passed ? '' : 'not capable or t
     const ledger = await readLedger(join(f.scratch, 'authored-ledger.jsonl'));
     expect(ledger.some((entry) => entry.status === 'achieved' || (entry.generation ?? 1) > 1)).toBe(false);
   }, 60_000);
+});
+
+// ---- round four: the chain as data ------------------------------------------------
+
+import { DEFAULT_CHAIN, validateChain, loadChain, type Chain } from '../../src/improve/chain-schema.js';
+
+describe('chain schema', () => {
+  it('accepts the default chain and the one shipped in the repo', async () => {
+    expect(validateChains(DEFAULT_CHAIN)).toEqual({ ok: true });
+    expect((await loadChain(process.cwd())).fromDisk).toBe(true);
+  });
+
+  it('refuses chains that would unseat the judging procedure or run unbounded', () => {
+    expect(problems({ ...DEFAULT_CHAIN, cycle: ['measure', 'select', 'act'] })).toContainEqual(expect.stringMatching(/record must appear/));
+    expect(problems({ ...DEFAULT_CHAIN, cycle: ['reflect', 'measure', 'select', 'act', 'record'] })).toContainEqual(
+      expect.stringMatching(/measure must be the first stage/)
+    );
+    expect(problems({ ...DEFAULT_CHAIN, cycle: ['measure', 'act', 'select', 'record'] })).toContainEqual(expect.stringMatching(/select must come before act/));
+    expect(problems({ ...DEFAULT_CHAIN, cycle: ['measure', 'reflect', 'select', 'act', 'record', 'warp'] })).toContainEqual(expect.stringMatching(/unknown stage warp/));
+    expect(problems({ ...DEFAULT_CHAIN, act: { ...DEFAULT_CHAIN.act, maxIterations: 10_000 } })).toContainEqual(expect.stringMatching(/maxIterations/));
+    expect(problems({ ...DEFAULT_CHAIN, reflect: { ...DEFAULT_CHAIN.reflect, triggers: ['whenever'] } })).toContainEqual(expect.stringMatching(/unknown reflect trigger/));
+    expect(problems({ ...DEFAULT_CHAIN, act: { ...DEFAULT_CHAIN.act, verifyLayers: [] } })).toContainEqual(expect.stringMatching(/verifyLayers/));
+  });
+
+  it('allows reorganizations that stay inside the bounds: no reflect, other orders, fewer layers', () => {
+    expect(problems({ ...DEFAULT_CHAIN, cycle: ['measure', 'select', 'act', 'record'] })).toEqual([]);
+    expect(problems({ ...DEFAULT_CHAIN, select: { order: ['direction-open', 'exam'] } })).toEqual([]);
+    expect(problems({ ...DEFAULT_CHAIN, act: { ...DEFAULT_CHAIN.act, verifyLayers: ['tests'] } })).toEqual([]);
+  });
+
+  it('falls back to the default when the file is missing or broken, saying why', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'odysseus-chain-'));
+    dirs.push(dir);
+    await expect(loadChain(dir)).resolves.toMatchObject({ chain: DEFAULT_CHAIN, fromDisk: false });
+    mkdirSync(join(dir, 'src/chain'), { recursive: true });
+    writeFileSync(join(dir, 'src/chain/chain.json'), '{ nope');
+    const broken = await loadChain(dir);
+    expect(broken.chain).toEqual(DEFAULT_CHAIN);
+    expect(broken.problems[0]).toMatch(/not JSON/);
+    writeFileSync(join(dir, 'src/chain/chain.json'), JSON.stringify({ ...DEFAULT_CHAIN, cycle: ['measure', 'act'] }));
+    expect((await loadChain(dir)).problems).toContainEqual(expect.stringMatching(/record must appear/));
+  });
+
+  function problems(raw: unknown): string[] {
+    const result = validateChain(raw);
+    return result.ok ? [] : result.problems;
+  }
+  function validateChains(chain: Chain): { ok: boolean } {
+    const result = validateChain(chain);
+    return { ok: result.ok };
+  }
+});
+
+describe('the kernel executes the chain', () => {
+  it('records each stage on the trace in the described order', async () => {
+    const f = directionFixture();
+    const provider = new ScriptedProvider([reply(EMPTY_DREAM_JSON)]);
+    const traceDir = mkdtempSync(join(tmpdir(), 'odysseus-trace-'));
+    dirs.push(traceDir);
+    const tracePath = join(traceDir, 'events.jsonl');
+    const trace = createTraceRecorder(tracePath);
+
+    await runSelfImprovementLoop({ ...v3Options(f, provider), cycles: 1, trace });
+    await trace.flush();
+
+    const stages = ((await readJsonl(tracePath)) as Array<{ type: string; stage?: string }>)
+      .filter((event) => event.type === 'stage')
+      .map((event) => event.stage);
+    expect(stages).toEqual(['measure', 'reflect', 'select']);
+  });
+
+  it('a chain without reflect never reflects, whatever the queue looks like', async () => {
+    const f = directionFixture();
+    const provider = new ScriptedProvider([reply(EMPTY_DREAM_JSON)]);
+
+    const result = await runSelfImprovementLoop({
+      ...v3Options(f, provider),
+      cycles: 1,
+      chain: { ...DEFAULT_CHAIN, cycle: ['measure', 'select', 'act', 'record'] },
+    });
+
+    expect(result.reflections).toBe(0);
+    expect(result.stopped).toBe('no-proposals');
+  });
+
+  it('a chain that fails validation falls back to the default and leaves a lesson', async () => {
+    const f = directionFixture();
+    mkdirSync(join(f.cwd, 'src/chain'), { recursive: true });
+    writeFileSync(join(f.cwd, 'src/chain/chain.json'), JSON.stringify({ ...DEFAULT_CHAIN, act: { ...DEFAULT_CHAIN.act, maxIterations: 99_999 } }));
+    gitIn(f.cwd, 'add', '-A');
+    gitIn(f.cwd, 'commit', '-q', '-m', 'bad chain');
+    const provider = new ScriptedProvider([reply(EMPTY_DREAM_JSON)]);
+
+    const result = await runSelfImprovementLoop(v3Options(f, provider));
+
+    expect(result.stopped).toBe('no-proposals');
+    expect(result.chainProblems ?? []).toContainEqual(expect.stringMatching(/maxIterations/));
+    const lessons = await loadLessons(join(f.scratch, 'lessons.jsonl'));
+    expect(lessons.some((lesson) => /chain\.json rejected/.test(lesson.detail))).toBe(true);
+  });
+
+  it('a stage that crashes restores the last good chain and the loop goes on', async () => {
+    const f = directionFixture();
+    const provider = new ScriptedProvider([reply(EMPTY_DREAM_JSON), reply(EMPTY_DREAM_JSON), reply(EMPTY_DREAM_JSON)]);
+    let crashes = 0;
+
+    const result = await runSelfImprovementLoop({
+      ...v3Options(f, provider),
+      cycles: 3,
+      stageImpls: {
+        reflect: async () => {
+          crashes += 1;
+          if (crashes === 1) throw new Error('reflect exploded');
+          return { directions: [], weaknesses: [], resolvedWeaknesses: [], uncertainties: [] };
+        },
+      },
+    });
+
+    expect(crashes).toBe(2);
+    expect(result.stopped).toBe('no-proposals');
+    const lessons = await loadLessons(join(f.scratch, 'lessons.jsonl'));
+    expect(lessons.some((lesson) => /stage reflect crashed: reflect exploded/.test(lesson.detail))).toBe(true);
+  });
 });

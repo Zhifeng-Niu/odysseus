@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "cycle": ["measure", "reflect", "select", "act", "record"],
+  "reflect": {
+    "triggers": ["nothing-to-work-on", "after-failure", "every:5"],
+    "maxOpenDirections": 5
+  },
+  "select": {
+    "order": ["regression", "direction-registered", "exam", "direction-open"]
+  },
+  "act": {
+    "maxIterations": 100,
+    "maxAttemptsPerGoal": 3,
+    "maxAuthoringAttempts": 2,
+    "verifyLayers": ["progress", "syntax", "tests", "artifact"],
+    "contextBudget": { "maxToolResultChars": 60000, "keepRecentExchanges": 2 }
+  }
+}
