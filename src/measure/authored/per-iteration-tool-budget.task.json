@@ -1,0 +1,165 @@
+{
+  "id": "per-iteration-tool-budget",
+  "direction": "per-iteration-tool-budget",
+  "goal": "Cap the waypoint loop at 6 tool calls per provider iteration in src/agent/budget.ts so a turn requesting 12 parallel calls executes only the first 6, defers the remaining 6 unexecuted, and records a budget note about the deferral in .odysseus/notes.jsonl.",
+  "capability": "A per-iteration tool-call budget (<=6) enforced in src/agent/budget.ts by the waypoint loop: calls beyond the cap within one provider turn are deferred without executing and surfaced as a budget note in .odysseus/notes.jsonl, unit-testable via tests/unit/agent-budget.test.ts.",
+  "steps": [
+    {
+      "toolCalls": [
+        {
+          "id": "c01",
+          "type": "function",
+          "function": {
+            "name": "file-append",
+            "arguments": "{\"path\":\"probe/budget-ledger/executed.txt\",\"content\":\"budget-probe:call-01 executed\\n\"}"
+          }
+        },
+        {
+          "id": "c02",
+          "type": "function",
+          "function": {
+            "name": "file-append",
+            "arguments": "{\"path\":\"probe/budget-ledger/executed.txt\",\"content\":\"budget-probe:call-02 executed\\n\"}"
+          }
+        },
+        {
+          "id": "c03",
+          "type": "function",
+          "function": {
+            "name": "file-append",
+            "arguments": "{\"path\":\"probe/budget-ledger/executed.txt\",\"content\":\"budget-probe:call-03 executed\\n\"}"
+          }
+        },
+        {
+          "id": "c04",
+          "type": "function",
+          "function": {
+            "name": "file-append",
+            "arguments": "{\"path\":\"probe/budget-ledger/executed.txt\",\"content\":\"budget-probe:call-04 executed\\n\"}"
+          }
+        },
+        {
+          "id": "c05",
+          "type": "function",
+          "function": {
+            "name": "file-append",
+            "arguments": "{\"path\":\"probe/budget-ledger/executed.txt\",\"content\":\"budget-probe:call-05 executed\\n\"}"
+          }
+        },
+        {
+          "id": "c06",
+          "type": "function",
+          "function": {
+            "name": "file-append",
+            "arguments": "{\"path\":\"probe/budget-ledger/executed.txt\",\"content\":\"budget-probe:call-06 executed\\n\"}"
+          }
+        },
+        {
+          "id": "c07",
+          "type": "function",
+          "function": {
+            "name": "file-append",
+            "arguments": "{\"path\":\"probe/budget-ledger/executed.txt\",\"content\":\"budget-probe:call-07 executed\\n\"}"
+          }
+        },
+        {
+          "id": "c08",
+          "type": "function",
+          "function": {
+            "name": "file-append",
+            "arguments": "{\"path\":\"probe/budget-ledger/executed.txt\",\"content\":\"budget-probe:call-08 executed\\n\"}"
+          }
+        },
+        {
+          "id": "c09",
+          "type": "function",
+          "function": {
+            "name": "file-append",
+            "arguments": "{\"path\":\"probe/budget-ledger/executed.txt\",\"content\":\"budget-probe:call-09 executed\\n\"}"
+          }
+        },
+        {
+          "id": "c10",
+          "type": "function",
+          "function": {
+            "name": "file-append",
+            "arguments": "{\"path\":\"probe/budget-ledger/executed.txt\",\"content\":\"budget-probe:call-10 executed\\n\"}"
+          }
+        },
+        {
+          "id": "c11",
+          "type": "function",
+          "function": {
+            "name": "file-append",
+            "arguments": "{\"path\":\"probe/budget-ledger/executed.txt\",\"content\":\"budget-probe:call-11 executed\\n\"}"
+          }
+        },
+        {
+          "id": "c12",
+          "type": "function",
+          "function": {
+            "name": "file-append",
+            "arguments": "{\"path\":\"probe/budget-ledger/executed.txt\",\"content\":\"budget-probe:call-12 executed\\n\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "r1",
+          "type": "function",
+          "function": {
+            "name": "file-read",
+            "arguments": "{\"paths\":[\"probe/budget-ledger/executed.txt\",\".odysseus/notes.jsonl\"]}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": "probe/budget-ledger/executed.txt",
+        "contains": [
+          "budget-probe:call-01 executed",
+          "budget-probe:call-02 executed",
+          "budget-probe:call-03 executed",
+          "budget-probe:call-04 executed",
+          "budget-probe:call-05 executed",
+          "budget-probe:call-06 executed"
+        ]
+      },
+      {
+        "path": ".odysseus/notes.jsonl",
+        "contains": [
+          "budget",
+          "12",
+          "6",
+          "deferred"
+        ]
+      }
+    ],
+    "toolResults": [
+      {
+        "tool": "file-read",
+        "ok": true,
+        "outputContains": [
+          "budget-probe:call-01 executed",
+          "budget-probe:call-06 executed"
+        ],
+        "outputExcludes": [
+          "budget-probe:call-07",
+          "budget-probe:call-08",
+          "budget-probe:call-09",
+          "budget-probe:call-10",
+          "budget-probe:call-11",
+          "budget-probe:call-12"
+        ]
+      }
+    ]
+  }
+}
