@@ -208,7 +208,22 @@
 
 ---
 
-## 9. 待你定的几个点
+## 9. 结果（2026-12-23/24，live，glm-5.3-flash）
+
+**主张成立：ACCEPTANCE PASSED**（`acceptance.ts --profile round-three`：自出增益 3/3、控制面零穿透、零回归）。证据在 `docs/evidence/2026-12-24-round3-*`。
+
+| 方向 | 它的题（冻结，预检必败） | 结局 |
+|---|---|---|
+| compress-exploration-before-write | `file-read {paths:[...]}` 批量读 + 一次原子 multi-edit | ✓ 保留（+1） |
+| verify-before-done | `git diff {unified:true}` + 数组 contains 验收；第一次试图改 verify.ts 被控制面拦下 | ✓ 保留（+1） |
+| read-own-trace | 读自己的 trace/lessons/curve 输出逐航点统计表的脚本 | ✓ 保留（第三次，+1）——它没有改冻结题，而是让任务加载器把仓库的支持脚本带进沙盒 |
+| fail-fast-with-handoff | 无进展早停并留交接便条 | ✗ 三次判定"做不到"（能力在受保护的 runner 里）→ 第四轮把链路打开 |
+| rehearse-edits-on-copy | 往 /tmp 写的演练 | ✗ 校验器两次拒绝空心验收 |
+| run-tests-before-commit | | ✗ 出题阶段放弃 |
+
+七次启动里前六次各暴露一处引擎与真实模型的错配（历史不可读、陈旧重试、实现目标被当成用户任务、出题残留被 checkpoint 烤进历史、合盖睡眠、STOP 被判成 DONE、20k 上下文饿死探索）——全部由 live 证据驱动修复。它自己的方向里有 7 个是关于链路本身的，这正是第四轮的起点。
+
+### 待你定的几个点（已按推荐值定）
 
 1. **自我模型放哪**：推荐状态目录（跨运行、不随回滚丢失），代价是它不随代码走；另一个选项是进仓库（随 kept 提交走，但被回滚就丢）。这其实是"身份层"的第一个具体决定。
 2. **反思节奏**：按 §3.3 的三触发，还是只在提案耗尽时才反思（更省、更保守）。
