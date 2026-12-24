@@ -8,7 +8,9 @@ export interface ContextBudget {
 }
 
 export const DEFAULT_CONTEXT_BUDGET: ContextBudget = {
-  maxToolResultChars: 20_000,
+  // 20k starved a real implementation run: the model kept re-reading files
+  // whose earlier reads had already been elided ("reads kept getting compacted").
+  maxToolResultChars: 60_000,
   keepRecentExchanges: 2,
 };
 

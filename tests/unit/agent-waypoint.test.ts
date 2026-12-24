@@ -46,7 +46,7 @@ describe('runWaypoint', () => {
     const cwd = repo();
     const provider = new ScriptedProvider([
       callTool('file-write', { path: 'a.txt', content: 'hi' }, 'c1'),
-      reply('All set. DONE'),
+      reply('All set.\nDONE'),
     ]);
     const traceDir = mkdtempSync(join(tmpdir(), 'odysseus-trace-'));
     dirs.push(traceDir);
@@ -58,7 +58,7 @@ describe('runWaypoint', () => {
 
     expect(run.outcome).toBe('success');
     expect(run.iterations).toBe(2);
-    expect(run.finalText).toBe('All set. DONE');
+    expect(run.finalText).toBe('All set.\nDONE');
     expect(run.usage).toEqual({ inputTokens: 0, outputTokens: 0 });
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('hi');
     expect(run.checkpointSha).not.toBeNull();

@@ -38,7 +38,7 @@ export interface WaypointRun {
 export const DEFAULT_MAX_ITERATIONS = 100;
 const DEFAULT_MISSION = 'improve the codebase you are working in';
 const CHECKPOINT_LABEL_MAX = 40;
-const DONE_PATTERN = /\bDONE\b/;
+const STOP_PATTERN = /^\s*STOP\b/;
 const OUTPUT_LIMIT_NUDGE =
   'Your previous response was cut off by the output limit before it was finished. ' +
   'Continue exactly where you stopped, in smaller steps: at most one tool call per turn, and keep prose short.';
@@ -164,7 +164,9 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
     }
     if (toolCalls.length === 0) {
       const text = completion.content.trim();
-      if (DONE_PATTERN.test(text)) return finish('success', text);
+      // An explicit STOP is the honest way out: take it at once, blocker and all.
+      if (STOP_PATTERN.test(text)) return finish('abandoned', text, text);
+      if (isDone(text)) return finish('success', text);
       // No DONE: a capable model often writes a summary instead of the bare
       // signal. Ask once before believing it gave up (the closing call is
       // already that question).
@@ -194,6 +196,16 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
       });
     }
   }
+}
+
+/**
+ * DONE must stand on its own final line. Seen live: a refusal that read
+ * "claiming DONE would be a no-progress success" was taken for a completion.
+ */
+function isDone(text: string): boolean {
+  const lines = text.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
+  const last = lines[lines.length - 1];
+  return last !== undefined && last.replace(/[.!?]+$/, '').toUpperCase() === 'DONE';
 }
 
 function parseArgs(raw: string): Record<string, unknown> {
