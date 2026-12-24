@@ -38,8 +38,8 @@ import {
   type LedgerEntry,
 } from '../propose/authoring.js';
 import { CHAIN_PATH, DEFAULT_CHAIN, loadChain, type Chain, type CycleStage } from './chain-schema.js';
-import { confirmDue, queueProposals, readHistory, saturated, readings as criterionReadings, type CriterionHistoryEntry } from './slow-loop.js';
-import { CRITERION_PATH, DEFAULT_CRITERION, loadCriterion, type Criterion } from '../measure/criterion.js';
+import { confirmDue, queueProposals, readHistory, saturated, saturationProposal, readings as criterionReadings, type CriterionHistoryEntry } from './slow-loop.js';
+import { CRITERION_PATH, loadCriterion, type Criterion, type WeightProposal } from '../measure/criterion.js';
 
 export interface LoopOptions {
   cwd: string;
@@ -287,6 +287,16 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     state.selfModel = withCapabilities(await loadSelfModel(selfModelPath), verifiedCapabilities(before));
     state.ledger = await readLedger(ledgerPath);
     ceilingStreak = saturated(before) ? ceilingStreak + 1 : 0;
+    // Saturation opens the door: once the criterion cannot tell better from
+    // the same, the kernel itself proposes the next generation that makes room.
+    const escape = saturationProposal(criterion, before, ceilingStreak);
+    if (escape && !(await alreadyProposed(criterionHistoryPath, escape))) {
+      await queueProposals(slowLoop, escape, {
+        cycle: state.cycle ?? 0,
+        baseRef: cycleStartSha,
+        generation: criterion.generation,
+      });
+    }
     // The slow loop rides on the measure: proposals come due here, and a new
     // generation takes effect from the next measurement on.
     const confirmed = await confirmDue(slowLoop, {
@@ -669,6 +679,15 @@ function lastAssistantWords(events: readonly TraceEvent[]): string {
     }
   }
   return 'revised during implementation';
+}
+
+async function alreadyProposed(historyPath: string, proposals: readonly WeightProposal[]): Promise<boolean> {
+  const history = await readHistory(historyPath);
+  return history.some(
+    (entry) =>
+      entry.status === 'proposed' &&
+      entry.proposals.some((proposal) => proposal.dimension === proposals[0]?.dimension && proposal.target === proposals[0]?.target)
+  );
 }
 
 function verifiedCapabilities(before: FitnessMeasurement): string[] {

@@ -76,7 +76,8 @@ export function buildDreamPrompt(input: DreamInput): { systemPrompt: string; use
   if (input.saturated) {
     sections.push(
       `Your criterion has been saturated for ${input.saturated.streak} consecutive cycles: every dimension is at its target, so it can no longer tell better from the same. ` +
-        'Propose the next generation in criterionProposals: a higher target for a dimension that meets its current one, or a weight move. ' +
+        'Propose the next generation in criterionProposals: a higher target for a dimension that meets its current one. ' +
+        'A weight move alone cannot separate when everything is at its target (every weighting scores the same), so it will be refused here. ' +
         'It will be applied only if you meet it and your former self does not.'
     );
   }

@@ -57,6 +57,34 @@ export function readings(before: FitnessMeasurement): DimensionReadings {
   };
 }
 
+export const SATURATION_CYCLES = 3;
+
+/**
+ * The escape from saturation. When every dimension sits at its target, no
+ * weight move can separate (everything scores ten under any weights); the
+ * only next generation that creates room is a higher target on the one
+ * dimension that can grow — the count of self-authored gains. The kernel
+ * proposes it on saturation; it still waits its confirmation and still has
+ * to separate: the agent meets it, its former self does not.
+ */
+export function saturationProposal(
+  criterion: Criterion,
+  before: FitnessMeasurement,
+  streak: number
+): WeightProposal[] | null {
+  if (streak < SATURATION_CYCLES || !saturated(before)) return null;
+  const authored = criterion.dimensions.find((dimension) => dimension.name === 'authored');
+  if (!authored || before.authoredSucceeded < authored.target) return null;
+  return [
+    {
+      dimension: 'authored',
+      target: authored.target + 1,
+      reason: 'saturation: every dimension is at its target, so the criterion can no longer tell better from the same',
+      evidence: `score ${before.score.toFixed(3)} for ${streak} consecutive cycles; authored gains ${before.authoredSucceeded} of target ${authored.target}`,
+    },
+  ];
+}
+
 export async function readHistory(path: string): Promise<CriterionHistoryEntry[]> {
   const lines = await readJsonl(path);
   return lines.filter(isEntry);
