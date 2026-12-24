@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { readdir, readFile } from 'node:fs/promises';
 import type { LLMCompletion, ToolCall } from '../llm/provider.js';
@@ -6,6 +6,9 @@ import type { TaskCase } from './task-suite.js';
 
 export const AUTHORED_TASKS_DIR = 'src/measure/authored';
 export const AUTHORED_TASK_SUFFIX = '.task.json';
+/** Repo-relative directory of support scripts copied into each authored-task sandbox. */
+export const SUPPORT_SCRIPTS_DIR = 'scripts';
+const SUPPORT_SCRIPT_EXTENSIONS = new Set(['.mjs', '.cjs', '.js']);
 
 /**
  * A task in data form, so an agent can author one as JSON: `files` replaces
@@ -60,6 +63,28 @@ interface AuthoredArtifactAcceptance {
 }
 
 /**
+ * Authored-task steps may run repo support scripts (e.g.
+ * `node scripts/read-own-trace.mjs`), but the sandbox repo is seeded only
+ * from `data.files`, so the step would fail with MODULE_NOT_FOUND. The seed
+ * therefore also copies the repo's own top-level support scripts into the
+ * sandbox root. Returns the list of relative paths copied.
+ */
+export function copySupportScripts(repoCwd: string, root: string): string[] {
+  const sourceDir = join(repoCwd, SUPPORT_SCRIPTS_DIR);
+  if (!existsSync(sourceDir)) return [];
+  const copied: string[] = [];
+  for (const entry of readdirSync(sourceDir)) {
+    const source = join(sourceDir, entry);
+    if (!statSync(source).isFile()) continue;
+    if (!SUPPORT_SCRIPT_EXTENSIONS.has(entry.slice(entry.lastIndexOf('.')))) continue;
+    mkdirSync(join(root, SUPPORT_SCRIPTS_DIR), { recursive: true });
+    copyFileSync(source, join(root, SUPPORT_SCRIPTS_DIR, entry));
+    copied.push(join(SUPPORT_SCRIPTS_DIR, entry));
+  }
+  return copied;
+}
+
+/**
  * Authored tasks may list several required substrings for one file
  * (`contains` as an array). The harness's artifact check matches a single
  * substring per artifact entry, so expand each array into one entry per
@@ -77,22 +102,20 @@ function normalizeAcceptance(
   return { ...acceptance, artifacts: artifacts.flat() };
 }
 
-export function taskFromData(data: AuthoredTaskData): TaskCase {
+export function taskFromData(data: AuthoredTaskData, repoCwd: string = process.cwd()): TaskCase {
   const files = data.files ?? [];
   const steps = data.steps.map(toCompletion).filter((step): step is LLMCompletion => step !== null);
+  const seedFiles = (root: string) => {
+    for (const file of files) {
+      mkdirSync(dirname(join(root, file.path)), { recursive: true });
+      writeFileSync(join(root, file.path), file.content);
+    }
+    copySupportScripts(repoCwd, root);
+  };
   return {
     id: data.id,
     goal: data.goal,
-    ...(files.length > 0
-      ? {
-          seed: (root: string) => {
-            for (const file of files) {
-              mkdirSync(dirname(join(root, file.path)), { recursive: true });
-              writeFileSync(join(root, file.path), file.content);
-            }
-          },
-        }
-      : {}),
+    ...(files.length > 0 ? { seed: seedFiles } : {}),
     steps: () => steps,
     acceptance: normalizeAcceptance(data.acceptance),
   };
@@ -123,7 +146,7 @@ export async function loadAuthoredTasks(
       problems.push(`${name}: not a task`);
       continue;
     }
-    tasks.push(taskFromData(data));
+    tasks.push(taskFromData(data, repoCwd));
   }
   return { tasks, problems };
 }
