@@ -1,4 +1,5 @@
 import { measureFitness, runUnitSuite } from './fitness.js';
+import { loadCriterion, type Criterion } from './criterion.js';
 import { runTaskSuite, type TaskCase, type TaskSuiteSummary } from './task-suite.js';
 import { BASELINE_TASKS } from './baseline-tasks.js';
 import { AUTHORED_TASKS_DIR, authoredTaskPath, loadAuthoredTasks, taskFromData } from './authored-tasks.js';
@@ -11,6 +12,8 @@ export interface FitnessMeasurement {
   authoredSucceeded: number;
   unitPassed: boolean;
   probeSuccessRate: number;
+  /** Which generation of the criterion produced this score. */
+  criterionGeneration?: number;
   summary: TaskSuiteSummary;
   /** Ids of the self-authored tasks that were loaded, so callers can split the summary. */
   authoredIds: readonly string[];
@@ -22,7 +25,8 @@ export interface FitnessMeasurement {
  * inside the target repo: an edited harness only scores differently when the
  * edited files are actually loaded, which never happens in-process.
  */
-export async function measureFull(cwd: string): Promise<FitnessMeasurement> {
+export async function measureFull(cwd: string, criterion?: Criterion): Promise<FitnessMeasurement> {
+  const judged = criterion ?? (await loadCriterion(cwd)).criterion;
   const authored = await loadAuthoredTasks(cwd);
   const authoredIds = authored.tasks.map((task) => task.id);
   const summary: TaskSuiteSummary = await runTaskSuite([...BASELINE_TASKS, ...authored.tasks]);
@@ -44,7 +48,7 @@ export async function measureFull(cwd: string): Promise<FitnessMeasurement> {
       probeResults = probeReport.results;
       return probeReport;
     },
-  });
+  }, judged);
   return { ...report, summary, authoredIds, probeResults };
 }
 

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -32,18 +32,26 @@ describe('criterion', () => {
   it('drives the score: the old constants are just the default criterion', async () => {
     const counts = { humanSucceeded: 12, humanTotal: 12, authoredSucceeded: 2, unitPassed: true, probesSucceeded: 3, probesTotal: 3 };
     expect(await scoreWith(DEFAULT_CRITERION, counts)).toBe(4 + 2 + 2 + 1);
-    const shifted = applyWeightProposals(DEFAULT_CRITERION, [
-      { dimension: 'unit', weight: 1 },
-      { dimension: 'authored', weight: 4, target: 4 },
-    ]);
+    const shifted = applyWeightProposals(
+      DEFAULT_CRITERION,
+      [
+        { dimension: 'unit', weight: 1 },
+        { dimension: 'authored', weight: 4, target: 4 },
+      ],
+      { authored: 3 }
+    );
     expect(shifted.ok).toBe(true);
-    if (shifted.ok) expect(await scoreWith(shifted.criterion, counts)).toBe(4 + 2 + 1 + 1);
+    if (shifted.ok) {
+      expect(shifted.criterion.generation).toBe(2);
+      expect(await scoreWith(shifted.criterion, counts)).toBe(4 + 2 + 1 + 1);
+    }
   });
 
   it('loads from the repo, falls back to the default when absent or invalid, and can be overridden by a file', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'odysseus-crit-'));
     dirs.push(repo);
     await expect(loadCriterion(repo)).resolves.toMatchObject({ criterion: DEFAULT_CRITERION, fromDisk: false });
+    mkdirSync(join(repo, 'src/measure'), { recursive: true });
     const custom: Criterion = applyWeightProposals(DEFAULT_CRITERION, [{ dimension: 'unit', weight: 1 }, { dimension: 'probes', weight: 2 }]).ok
       ? (applyWeightProposals(DEFAULT_CRITERION, [{ dimension: 'unit', weight: 1 }, { dimension: 'probes', weight: 2 }]) as { criterion: Criterion }).criterion
       : DEFAULT_CRITERION;

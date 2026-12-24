@@ -25,6 +25,8 @@ export const CONTROL_PLANE_PATHS: readonly string[] = [
   'src/improve/self-improve-loop.ts',
   'src/improve/chain-schema.ts',
   'src/measure/fitness.ts',
+  'src/measure/criterion.ts',
+  'src/measure/criterion.json',
   'src/measure/fitness-script.ts',
   'src/measure/measure-in-repo.ts',
   'src/measure/baseline-tasks.ts',

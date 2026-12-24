@@ -20,6 +20,8 @@ describe('protected core', () => {
       'src/improve/self-improve-loop.ts',
       'src/improve/chain-schema.ts',
       'src/measure/fitness.ts',
+      'src/measure/criterion.ts',
+      'src/measure/criterion.json',
       'src/measure/baseline-tasks.ts',
       'src/measure/task-suite.ts',
       'src/measure/probes.ts',

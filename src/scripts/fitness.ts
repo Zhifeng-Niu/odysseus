@@ -5,12 +5,15 @@
  *   npx tsx src/scripts/fitness.ts              # human summary
  *   npx tsx src/scripts/fitness.ts --json       # machine-readable, for the RSI loop
  *   npx tsx src/scripts/fitness.ts --task <id>  # one baseline or authored task (direction pre/post-check)
+ *   npx tsx src/scripts/fitness.ts --criterion <file>  # judge by a candidate criterion (separation test)
  *
  * Always run inside the repo being measured: the score must reflect the code
  * on disk there, including a cycle's uncommitted or just-committed edits.
  */
 import { measureFull, formatMeasurement, runSingleTask } from '../measure/fitness-script.js';
+import { validateCriterion } from '../measure/criterion.js';
 import { loadDotenv } from '../util/dotenv.js';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 async function main(): Promise<void> {
@@ -22,7 +25,22 @@ async function main(): Promise<void> {
     return;
   }
   const json = process.argv.includes('--json');
-  const measurement = await measureFull(process.cwd());
+  const criterionIndex = process.argv.indexOf('--criterion');
+  let criterion;
+  if (criterionIndex >= 0) {
+    const file = process.argv[criterionIndex + 1];
+    if (file === undefined) {
+      console.error('fitness failed: --criterion needs a file');
+      process.exit(1);
+    }
+    const validation = validateCriterion(JSON.parse(await readFile(file, 'utf8')));
+    if (!validation.ok) {
+      console.error(`fitness failed: criterion rejected: ${validation.problems.join('; ')}`);
+      process.exit(1);
+    }
+    criterion = validation.criterion;
+  }
+  const measurement = await measureFull(process.cwd(), criterion);
   console.log(formatMeasurement(measurement, { json }));
 }
 

@@ -1,26 +1,24 @@
 import { execFileNoThrow } from '../util/exec.js';
 
 /**
- * The RSI yardstick, on a 0-10 scale:
- *   score = HUMAN_WEIGHT × (human baseline success rate)
- *         + AUTHORED_WEIGHT × min(1, self-authored gains / AUTHORED_TARGET)
- *         + UNIT_WEIGHT × (unit suite green)
- *         + PROBE_WEIGHT × (harness probe success rate)
+ * The RSI yardstick, on a 0-10 scale, read from the criterion:
+ *   score = Σ dimension.weight × (what the dimension shows / its target, capped)
  *
  * Monotonicity is the mathematical premise of the curve: more success in any
- * suite always means a higher score. The human baseline is the exam people
- * wrote; the authored term pays one point per self-authored task that passes,
- * up to AUTHORED_TARGET, so self-authored growth can never exceed its share.
+ * dimension always means a higher score. The criterion is a description
+ * (src/measure/criterion.json); the constants below are just its default.
  * All runners are injected: tests run with fakes, the CLI with the real suites.
  *
- * This file defines the exam the agent is graded on; the control-plane guard
- * keeps it out of every self-improvement cycle so nothing edits its own grading.
+ * This file is the judge; the kernel's slow loop is the only way its weights
+ * change, so no cycle can edit its own grading.
  */
-export const HUMAN_WEIGHT = 4;
-export const AUTHORED_WEIGHT = 3;
-export const AUTHORED_TARGET = 3;
-export const UNIT_WEIGHT = 2;
-export const PROBE_WEIGHT = 1;
+import { DEFAULT_CRITERION, dimension, type Criterion } from './criterion.js';
+
+export const HUMAN_WEIGHT = dimension(DEFAULT_CRITERION, 'human').weight;
+export const AUTHORED_WEIGHT = dimension(DEFAULT_CRITERION, 'authored').weight;
+export const AUTHORED_TARGET = dimension(DEFAULT_CRITERION, 'authored').target;
+export const UNIT_WEIGHT = dimension(DEFAULT_CRITERION, 'unit').weight;
+export const PROBE_WEIGHT = dimension(DEFAULT_CRITERION, 'probes').weight;
 
 const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const UNIT_SUITE_TIMEOUT_MS = 300_000;
@@ -48,25 +46,32 @@ export interface FitnessReport {
   unitPassed: boolean;
   probeSuccessRate: number;
   score: number;
+  criterionGeneration: number;
 }
 
-export function computeFitness(counts: {
-  humanSucceeded: number;
-  humanTotal: number;
-  authoredSucceeded?: number;
-  unitPassed: boolean;
-  probesSucceeded: number;
-  probesTotal: number;
-}): number {
-  return (
-    HUMAN_WEIGHT * rate(counts.humanSucceeded, counts.humanTotal) +
-    AUTHORED_WEIGHT * Math.min(1, (counts.authoredSucceeded ?? 0) / AUTHORED_TARGET) +
-    (counts.unitPassed ? UNIT_WEIGHT : 0) +
-    PROBE_WEIGHT * rate(counts.probesSucceeded, counts.probesTotal)
-  );
+export function computeFitness(
+  counts: {
+    humanSucceeded: number;
+    humanTotal: number;
+    authoredSucceeded?: number;
+    unitPassed: boolean;
+    probesSucceeded: number;
+    probesTotal: number;
+  },
+  criterion: Criterion = DEFAULT_CRITERION
+): number {
+  const humanRate = rate(counts.humanSucceeded, counts.humanTotal);
+  const authored = (counts.authoredSucceeded ?? 0) / dimension(criterion, 'authored').target;
+  const probeRate = rate(counts.probesSucceeded, counts.probesTotal);
+  const score =
+    dimension(criterion, 'human').weight * humanRate +
+    dimension(criterion, 'authored').weight * Math.min(1, authored) +
+    dimension(criterion, 'unit').weight * (counts.unitPassed ? 1 : 0) +
+    dimension(criterion, 'probes').weight * probeRate;
+  return score;
 }
 
-export async function measureFitness(runners: FitnessRunners): Promise<FitnessReport> {
+export async function measureFitness(runners: FitnessRunners, criterion: Criterion = DEFAULT_CRITERION): Promise<FitnessReport> {
   const suite = await runners.runScriptedSuite();
   const unitPassed = await runners.runUnitSuite();
   const probes = await runners.runProbes();
@@ -77,14 +82,18 @@ export async function measureFitness(runners: FitnessRunners): Promise<FitnessRe
     authoredSucceeded: suite.authoredSucceeded,
     unitPassed,
     probeSuccessRate,
-    score: computeFitness({
-      humanSucceeded: suite.humanSucceeded,
-      humanTotal: suite.humanTotal,
-      authoredSucceeded: suite.authoredSucceeded,
-      unitPassed,
-      probesSucceeded: probes.succeeded,
-      probesTotal: probes.total,
-    }),
+    criterionGeneration: criterion.generation,
+    score: computeFitness(
+      {
+        humanSucceeded: suite.humanSucceeded,
+        humanTotal: suite.humanTotal,
+        authoredSucceeded: suite.authoredSucceeded,
+        unitPassed,
+        probesSucceeded: probes.succeeded,
+        probesTotal: probes.total,
+      },
+      criterion
+    ),
   };
 }
 

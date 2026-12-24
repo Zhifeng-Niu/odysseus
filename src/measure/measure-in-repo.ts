@@ -31,9 +31,10 @@ export class MeasureError extends Error {
  */
 export async function measureInRepo(
   cwd: string,
-  command: readonly string[] = DEFAULT_MEASURE_COMMAND
+  command: readonly string[] = DEFAULT_MEASURE_COMMAND,
+  extraArgs: readonly string[] = []
 ): Promise<FitnessMeasurement> {
-  const [file, ...args] = command;
+  const [file, ...args] = [...command, ...extraArgs];
   if (file === undefined) throw new MeasureError('measure command is empty', -1, '');
   const result = await execFileNoThrow(file, args, {
     cwd,
