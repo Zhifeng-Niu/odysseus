@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { execFileNoThrow } from '../util/exec.js';
 import { appendJsonl, readJsonl } from '../trace/jsonl.js';
 import type { FitnessMeasurement } from '../measure/fitness-script.js';
+import type { CurveEntry } from './rsi-curve.js';
 import {
   applyWeightProposals,
   type Criterion,
@@ -83,6 +84,16 @@ export function saturationProposal(
       evidence: `score ${before.score.toFixed(3)} for ${streak} consecutive cycles; authored gains ${before.authoredSucceeded} of target ${authored.target}`,
     },
   ];
+}
+
+/**
+ * The former self a target rise must beat: the tree before the first kept
+ * self-authored gain. Seen live: with the proposal-time commit as the base,
+ * now and former both carried the same gains and the rise could not separate.
+ */
+export function firstGainParent(curve: readonly CurveEntry[]): string | null {
+  const first = curve.find((entry) => entry.origin === 'direction' && entry.verdict === 'improved' && entry.commit);
+  return first?.commit ?? null;
 }
 
 export async function readHistory(path: string): Promise<CriterionHistoryEntry[]> {

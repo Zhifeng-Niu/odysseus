@@ -34,6 +34,7 @@ export interface ProposalInputs {
 
 const RETRY_PREFIX = 'Retry: ';
 const AUTHORING_GOAL_PREFIX = 'Author a task for direction';
+const AUTHORED_TASK_GOAL_PREFIX = 'Make the authored task';
 const MAX_RETRIES_PER_GOAL = 2;
 
 /**
@@ -92,6 +93,10 @@ export function generateProposals(inputs: ProposalInputs): Proposal[] {
     .filter((lesson) => !lesson.goal.startsWith(AUTHORING_GOAL_PREFIX))
     // Kernel bookkeeping (a crashed stage, a refused chain) is not a goal to retry.
     .filter((lesson) => !lesson.goal.startsWith('stage ') && lesson.goal !== 'chain.json' && lesson.goal !== 'criterion')
+    // A failed authored-task attempt is retried by the direction loop, with
+    // its own attempt cap; as an exam retry it only burns cycles on an
+    // abandoned direction.
+    .filter((lesson) => !lesson.goal.startsWith(AUTHORED_TASK_GOAL_PREFIX))
     .filter((lesson) => !hasImproved(inputs.curve, lesson.goal))
     .filter((lesson) => !(inputs.passingIds ?? []).some((id) => lesson.goal.includes(`"${id}"`)))
     .filter((lesson) => retryCount(inputs.curve, lesson.goal) < MAX_RETRIES_PER_GOAL)

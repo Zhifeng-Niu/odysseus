@@ -38,7 +38,7 @@ import {
   type LedgerEntry,
 } from '../propose/authoring.js';
 import { CHAIN_PATH, DEFAULT_CHAIN, loadChain, type Chain, type CycleStage } from './chain-schema.js';
-import { confirmDue, queueProposals, readHistory, saturated, saturationProposal, readings as criterionReadings, type CriterionHistoryEntry } from './slow-loop.js';
+import { confirmDue, firstGainParent, queueProposals, readHistory, saturated, saturationProposal, readings as criterionReadings, type CriterionHistoryEntry } from './slow-loop.js';
 import { CRITERION_PATH, loadCriterion, type Criterion, type WeightProposal } from '../measure/criterion.js';
 
 export interface LoopOptions {
@@ -264,6 +264,14 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
 
   // ---- stages -----------------------------------------------------------------------
 
+  /** The tree before the first kept self-authored gain — the self the rise must beat. */
+  async function escapeBaseRef(curve: readonly CurveEntry[]): Promise<string> {
+    const first = firstGainParent(curve);
+    if (first === null) return cycleStartSha;
+    const parent = await execFileNoThrow('git', ['rev-parse', `${first}^`], { cwd });
+    return parent.exitCode === 0 ? parent.stdout.trim() : cycleStartSha;
+  }
+
   async function measureStage(): Promise<void> {
     try {
       state.before = await measure();
@@ -293,7 +301,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     if (escape && !(await alreadyProposed(criterionHistoryPath, escape))) {
       await queueProposals(slowLoop, escape, {
         cycle: state.cycle ?? 0,
-        baseRef: cycleStartSha,
+        baseRef: await escapeBaseRef(state.curve ?? []),
         generation: criterion.generation,
       });
     }
