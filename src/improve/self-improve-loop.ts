@@ -1,4 +1,4 @@
-import { readFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { LLMProvider } from '../llm/provider.js';
 import type { ToolRegistry } from '../tools/registry.js';
@@ -67,7 +67,7 @@ export interface LoopOptions {
   maxIterations?: number;
 }
 
-export type LoopStop = 'cycles' | 'no-proposals' | 'stalled';
+export type LoopStop = 'cycles' | 'no-proposals' | 'stalled' | 'measure-failed';
 
 export interface LoopResult {
   entries: readonly CurveEntry[];
@@ -75,6 +75,8 @@ export interface LoopResult {
   reflections: number;
   /** Tasks the agent authored and froze. */
   authored: number;
+  /** Why the loop stopped when a measurement died; absent otherwise. */
+  measureError?: string;
 }
 
 const MAX_ATTEMPTS_PER_GOAL = 3;
@@ -110,9 +112,18 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
   let reflections = 0;
   let authored = 0;
   let lastFailed = false;
+  let lastMeasureError: string | undefined;
 
   for (let cycle = 0; cycle < options.cycles; cycle += 1) {
-    const before = await measure();
+    let before: FitnessMeasurement;
+    try {
+      before = await measure();
+    } catch (err) {
+      // A measurement that dies (timeout under load) says nothing about the
+      // agent: stop cleanly with the curve intact instead of crashing.
+      lastMeasureError = err instanceof Error ? err.message : String(err);
+      break;
+    }
     const authoredIds = before.authoredIds ?? [];
     if (cycle === 0) {
       for (const result of before.summary.results) {
@@ -191,6 +202,9 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     };
   }
 
+  if (lastMeasureError !== undefined) {
+    return { entries, stopped: 'measure-failed', reflections, authored, measureError: lastMeasureError };
+  }
   return { entries, stopped: 'cycles', reflections, authored };
 
   async function examCycle(proposal: Proposal, before: FitnessMeasurement, selfModel: SelfModel): Promise<void> {
@@ -428,12 +442,6 @@ function baseGoal(goal: string): string {
 
 async function readTaskRaw(cwd: string, id: string): Promise<unknown> {
   return JSON.parse(await readFile(authoredTaskPath(cwd, id), 'utf8')) as unknown;
-}
-
-async function removeAuthored(cwd: string, ids: readonly string[]): Promise<void> {
-  for (const id of ids) {
-    await rm(authoredTaskPath(cwd, id), { force: true });
-  }
 }
 
 async function commitTask(cwd: string, id: string, direction: string, sha: string): Promise<void> {

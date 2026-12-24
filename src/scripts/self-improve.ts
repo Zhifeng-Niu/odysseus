@@ -164,7 +164,7 @@ async function main(): Promise<void> {
       ...(seedEvents.length > 0 ? { seedEvents } : {}),
     });
     entries = result.entries;
-    console.log(`loop stopped: ${result.stopped}`);
+    console.log(`loop stopped: ${result.stopped}${result.measureError ? ` — ${result.measureError}` : ''}`);
   }
 
   for (const entry of entries) {

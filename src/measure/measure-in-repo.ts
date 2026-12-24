@@ -9,7 +9,8 @@ export const DEFAULT_MEASURE_COMMAND: readonly string[] = [
   '--json',
 ];
 
-const MEASURE_TIMEOUT_MS = 900_000;
+/** A full measurement runs three suites; under load 15 minutes was not enough. */
+const MEASURE_TIMEOUT_MS = 1_800_000;
 const EXCERPT_CHARS = 400;
 
 export class MeasureError extends Error {
