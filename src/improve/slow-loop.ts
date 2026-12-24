@@ -96,6 +96,24 @@ export function firstGainParent(curve: readonly CurveEntry[]): string | null {
   return first?.commit ?? null;
 }
 
+/**
+ * Whether a matching proposal is pending or already in force. A matching
+ * proposal that was rejected does not count: the history is append-only and
+ * keeps the original 'proposed' row next to its verdict, so a naive look at
+ * 'proposed' rows would block every fresh attempt (seen live).
+ */
+export function pendingOrApplied(history: readonly CriterionHistoryEntry[], proposals: readonly WeightProposal[]): boolean {
+  const settled = new Set(history.filter((entry) => entry.status !== 'proposed').map(settlementKey));
+  return history.some((entry) => {
+    if (!entry.status) return false;
+    if (entry.status === 'rejected') return false;
+    if (entry.status === 'proposed' && settled.has(settlementKey(entry))) return false;
+    return entry.proposals.some((proposal) =>
+      proposals.some((candidate) => candidate.dimension === proposal.dimension && candidate.target === proposal.target)
+    );
+  });
+}
+
 export async function readHistory(path: string): Promise<CriterionHistoryEntry[]> {
   const lines = await readJsonl(path);
   return lines.filter(isEntry);

@@ -38,7 +38,7 @@ import {
   type LedgerEntry,
 } from '../propose/authoring.js';
 import { CHAIN_PATH, DEFAULT_CHAIN, loadChain, type Chain, type CycleStage } from './chain-schema.js';
-import { confirmDue, firstGainParent, queueProposals, readHistory, saturated, saturationProposal, readings as criterionReadings, type CriterionHistoryEntry } from './slow-loop.js';
+import { confirmDue, firstGainParent, pendingOrApplied, queueProposals, readHistory, saturated, saturationProposal, readings as criterionReadings, type CriterionHistoryEntry } from './slow-loop.js';
 import { CRITERION_PATH, loadCriterion, type Criterion, type WeightProposal } from '../measure/criterion.js';
 
 export interface LoopOptions {
@@ -150,6 +150,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
   };
   let criterion = (await loadCriterion(cwd)).criterion;
   let ceilingStreak = 0;
+  const escapeRefused = new Set<string>();
   const gaps = new Set(options.knownGapIds ?? []);
   const gapProbes = new Set(options.knownGapProbeIds ?? []);
   const authoringAttempts = new Map<string, number>();
@@ -298,7 +299,9 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     // Saturation opens the door: once the criterion cannot tell better from
     // the same, the kernel itself proposes the next generation that makes room.
     const escape = saturationProposal(criterion, before, ceilingStreak);
-    if (escape && !(await alreadyProposed(criterionHistoryPath, escape))) {
+    const escapeKey = escape ? `${escape[0]?.dimension}:${escape[0]?.target}` : '';
+    // A rise refused in this run is not proposed again on the same base.
+    if (escape && !escapeRefused.has(escapeKey) && !(pendingOrApplied(await readHistory(criterionHistoryPath), escape))) {
       await queueProposals(slowLoop, escape, {
         cycle: state.cycle ?? 0,
         baseRef: await escapeBaseRef(state.curve ?? []),
@@ -313,6 +316,14 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       readings: criterionReadings(before),
     });
     criterion = confirmed.criterion;
+    if (escapeKey.length > 0) {
+      const latest = (await readHistory(criterionHistoryPath)).filter((entry) =>
+        entry.proposals.some((proposal) => `${proposal.dimension}:${proposal.target ?? ''}` === escapeKey)
+      );
+      const last = latest[latest.length - 1];
+      if (last?.status === 'rejected') escapeRefused.add(escapeKey);
+      if (last?.status === 'applied') escapeRefused.delete(escapeKey);
+    }
   }
 
   /** Exam proposals: all of them, and the ones not yet exhausted. */
@@ -687,15 +698,6 @@ function lastAssistantWords(events: readonly TraceEvent[]): string {
     }
   }
   return 'revised during implementation';
-}
-
-async function alreadyProposed(historyPath: string, proposals: readonly WeightProposal[]): Promise<boolean> {
-  const history = await readHistory(historyPath);
-  return history.some(
-    (entry) =>
-      entry.status === 'proposed' &&
-      entry.proposals.some((proposal) => proposal.dimension === proposals[0]?.dimension && proposal.target === proposals[0]?.target)
-  );
 }
 
 function verifiedCapabilities(before: FitnessMeasurement): string[] {
