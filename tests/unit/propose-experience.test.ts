@@ -121,3 +121,36 @@ describe('summarizeExperience', () => {
     expect(text).toContain('add grep: success, 6 iterations, 6 tool calls, 3 exploration, 2 files');
   });
 });
+
+describe('information flow', () => {
+  const flowTrace: TraceEvent[] = [
+    ev({ type: 'waypoint-start', goal: 'big read' }),
+    says(100, 10), ev({ type: 'tool-call', tool: 'file-read', args: JSON.stringify({ path: 'a.ts' }) }), ev({ type: 'tool-result', tool: 'file-read', ok: true, summary: 'x'.repeat(3000) }),
+    says(100, 10), ev({ type: 'tool-call', tool: 'file-read', args: JSON.stringify({ path: 'a.ts' }) }), ev({ type: 'tool-result', tool: 'file-read', ok: true, summary: 'x'.repeat(3000) }),
+    says(100, 10), ev({ type: 'tool-call', tool: 'file-read', args: JSON.stringify({ path: 'b.ts' }) }), ev({ type: 'tool-result', tool: 'file-read', ok: true, summary: 'y'.repeat(1000) }),
+    ev({ type: 'compacted', beforeChars: 7000, afterChars: 3000 }),
+    says(100, 10), write('out.ts'), result('file-write'),
+    ev({ type: 'waypoint-end', outcome: 'success', iterations: 4 }),
+  ];
+
+  it('measures what was read, what was elided before it could be used, and what was read again', () => {
+    const [waypoint] = summarizeExperience(flowTrace).waypoints;
+
+    expect(waypoint).toMatchObject({ bytesRead: 7000, elidedChars: 4000, rereads: 1, lostBeforeUse: expect.closeTo(4000 / 7000, 5) });
+  });
+
+  it('summarises the flow and puts it in front of the reflection', () => {
+    const summary = summarizeExperience(flowTrace);
+
+    expect(summary.avgElidedRatio).toBeCloseTo(4000 / 7000, 5);
+    expect(summary.avgRereads).toBe(1);
+    const text = formatExperienceForPrompt(summary);
+    expect(text).toContain('context: elided before use avg 57%');
+    expect(text).toContain('rereads avg 1.0');
+  });
+
+  it('reports zero loss when nothing was compacted', () => {
+    const [waypoint] = summarizeExperience(trace).waypoints;
+    expect(waypoint).toMatchObject({ bytesRead: 0, elidedChars: 0, rereads: 0, lostBeforeUse: 0 });
+  });
+});

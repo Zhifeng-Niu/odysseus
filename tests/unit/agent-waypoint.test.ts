@@ -249,3 +249,38 @@ describe('runWaypoint', () => {
     expect(history[nudgeIndex - 1]).toEqual({ role: 'assistant', content: 'I' });
   });
 });
+
+describe('compaction is observable', () => {
+  it('records how much tool output each compaction elided', async () => {
+    const cwd = repo();
+    const traceDir = mkdtempSync(join(tmpdir(), 'odysseus-trace-'));
+    dirs.push(traceDir);
+    const tracePath = join(traceDir, 'events.jsonl');
+    const trace = createTraceRecorder(tracePath);
+    writeFileSync(join(cwd, 'big.ts'), 'z'.repeat(400));
+    const provider = new ScriptedProvider([
+      callTool('file-read', { path: 'big.ts' }, 'c1'),
+      callTool('file-read', { path: 'big.ts' }, 'c2'),
+      callTool('file-read', { path: 'big.ts' }, 'c3'),
+      callTool('file-read', { path: 'big.ts' }, 'c4'),
+      reply('DONE'),
+    ]);
+
+    await runWaypoint({
+      cwd,
+      goal: 'read big four times',
+      provider,
+      registry: registry(),
+      trace,
+      contextBudget: { maxToolResultChars: 1_000, keepRecentExchanges: 2 },
+    });
+    await trace.flush();
+
+    const events = (await readJsonl(tracePath)) as Array<{ type: string; beforeChars?: number; afterChars?: number }>;
+    const compactions = events.filter((event) => event.type === 'compacted');
+    expect(compactions.length).toBeGreaterThan(0);
+    expect(compactions[0]?.beforeChars).toBe(600);
+    expect(compactions[0]?.afterChars).toBe(300);
+    expect(compactions.at(-1)?.afterChars).toBeLessThanOrEqual(1_000);
+  });
+});
