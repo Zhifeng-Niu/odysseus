@@ -50,3 +50,16 @@
 - 没翻车：核心开放后运行正常结束，启动从未被弄坏。
 - 观察：5 小时里出题占了 8 个圈，4 次到 100 轮上限。`authoring-file-preflight` 三次实现失败暴露了循环层的另一个问题（"循环不执行它工具的调用"，与第四轮的 DONE 抢先同类）。这次运行里 live 的 waypoint 跑的是工程师检出的旧版本，探索上限要下一次启动才对它自己生效——下一次最该看的是这个模式有没有变。
 - 接到 autodev/dec23（cherry-pick 5 个提交）。审计：typecheck、build、414 个测试全绿；分支上实测 fitness 9.571（人类 17/17，自出 6/10，unit 绿，探针 1.0）。
+
+## 运行 2（/tmp/rsi-run9）
+
+- 代码：autodev/dec23 = 997063a，含运行 1 保留的探索上限（`act.exploration.maxBeforeFirstWrite: 20`）——**这一轮它第一次对 agent 自己的 waypoint 生效**（驱动与目标仓库是同一版本）。
+- 目标仓库：/tmp/rsi-target 重置到 origin/autodev/dec23；scratch：/tmp/rsi-run9，状态从 run8 延续（曲线、lessons、自我模型、账本、判定史）。命令同运行 1，`--experience` 带 run5/6/7/8 的 events.jsonl，14 圈。
+- 判定：第 6 代（authored 目标 7），起点 fitness 9.571（6/7），未饱和。
+
+看什么：
+1. "到 100 轮上限"的模式有没有变：只读 waypoint 是否在约 20 次调用后早停、是否留下 stop-note、下一次尝试有没有读它（它的 `handoff-resume-intake` 方向尚未实现）。
+2. 核心文件是否再被改，怎么改。
+3. 三个度量；出题与实现的比例。
+
+结果：待填。
