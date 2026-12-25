@@ -1,0 +1,90 @@
+{
+ "id": "enforced-explore-budget",
+ "direction": "enforced-explore-budget",
+ "goal": "A read-only waypoint run halts early at the pre-first-write exploration cap (chain.json act.exploration.maxBeforeFirstWrite, default 20) with a plan-or-stop handoff, instead of grinding toward the 100-iteration cap.",
+ "capability": "budgetExceeded in src/agent/budget.ts consults a cumulative count of tool calls made before the first mutating call (cap read from chain.json act.exploration.maxBeforeFirstWrite, default 20) and, on breach, the waypoint loop halts the read-only run with reason matching /exploration budget/i and writes a structured .odysseus/stop-note.md handoff",
+ "files": [
+  {
+   "path": "tests/unit/agent-explore-budget.test.ts",
+   "content": "import { describe, expect, it } from 'vitest';\nimport { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';\nimport { dirname, join } from 'node:path';\nimport { runWaypoint } from '../../src/agent/waypoint.js';\nimport { ScriptedProvider, callTool } from '../../src/llm/scripted.js';\nimport { createDefaultRegistry } from '../../src/tools/default-registry.js';\nimport { createTempRepo, removeTempRepo } from '../../src/measure/temp-repo.js';\n\n// Exploration-budget unit test (direction: enforced-explore-budget).\n// A run whose steps never mutate must halt early at the pre-first-write\n// exploration cap (chain.json act.exploration.maxBeforeFirstWrite, default 20)\n// with a structured plan-or-stop handoff, instead of grinding toward the\n// 100-iteration cap or exhausting the scripted provider.\n\nconst readTargets = ['docs/spec.md', 'docs/architecture.md'];\n\n// 24 read-only steps: past the default cap of 20, far below maxIterations.\nconst exploreSteps = Array.from({ length: 24 }, (_, i) =>\n  callTool('file-read', { path: readTargets[i % readTargets.length] }),\n);\n\ndescribe('enforced exploration budget', () => {\n  it('halts a read-only run at the pre-first-write exploration cap', async () => {\n    const root = await createTempRepo();\n    try {\n      // Seed the read-only targets so every scripted step succeeds.\n      for (const rel of readTargets) {\n        mkdirSync(dirname(join(root, rel)), { recursive: true });\n        writeFileSync(join(root, rel), '# seed doc\\n');\n      }\n\n      const provider = new ScriptedProvider(exploreSteps);\n      const run = await runWaypoint({\n        cwd: root,\n        goal: 'survey the docs and report findings (read-only task)',\n        provider,\n        registry: createDefaultRegistry(),\n        tokenBudget: 1_000_000,\n      });\n\n      // Cap comes from chain.json act.exploration.maxBeforeFirstWrite (default 20).\n      const chain = JSON.parse(readFileSync('src/chain/chain.json', 'utf8')) as {\n        act?: { exploration?: { maxBeforeFirstWrite?: number } };\n      };\n      const cap = chain?.act?.exploration?.maxBeforeFirstWrite ?? 20;\n\n      // Halts early with the structured budget reason, not script exhaustion.\n      expect(run.outcome).toBe('failure');\n      expect(run.reason).toMatch(/exploration budget/i);\n      // At the cap: past the free calls, never at the 100-iteration ceiling,\n      // and never at the 24-step script exhaustion (which would mean the\n      // pre-first-write counter never fired).\n      expect(run.iterations).toBeGreaterThanOrEqual(19);\n      expect(run.iterations).toBeLessThanOrEqual(cap + 1);\n      expect(run.iterations).toBeLessThan(100);\n      // The breaker decides BEFORE a further provider call is opened:\n      // the halt never consumes prompts beyond the iterations it reports.\n      expect(provider.prompts.length).toBeLessThanOrEqual(run.iterations);\n      expect(provider.prompts.length).toBeLessThan(24);\n      // Strictly before the first mutating call: no checkpoint, no delta.\n      expect(run.checkpointSha).toBeNull();\n\n      // Plan-or-stop handoff at the fixed harness path.\n      const notePath = join(root, '.odysseus', 'stop-note.md');\n      expect(existsSync(notePath), 'stop note must exist at .odysseus/stop-note.md').toBe(true);\n      const note = readFileSync(notePath, 'utf8');\n      expect(note).toContain('Blocker:');\n      expect(note).toContain('Evidence:');\n      expect(note).toContain('Next steps:');\n      expect(note).toMatch(/exploration/i);\n\n      console.info('halt reason:', run.reason);\n    } finally {\n      await removeTempRepo(root);\n    }\n  });\n});\n"
+  },
+  {
+   "path": "src/notes/task-notes.md",
+   "content": "# task notes\n\n(placeholder seeded by the enforced-explore-budget task)\n"
+  }
+ ],
+ "steps": [
+  {
+   "toolCalls": [
+    {
+     "id": "c1",
+     "type": "function",
+     "function": {
+      "name": "file-read",
+      "arguments": "{\"path\": \"src/agent/budget.ts\"}"
+     }
+    }
+   ]
+  },
+  {
+   "toolCalls": [
+    {
+     "id": "c2",
+     "type": "function",
+     "function": {
+      "name": "file-read",
+      "arguments": "{\"path\": \"src/chain/chain.json\"}"
+     }
+    }
+   ]
+  },
+  {
+   "toolCalls": [
+    {
+     "id": "c3",
+     "type": "function",
+     "function": {
+      "name": "file-write",
+      "arguments": "{\"path\": \"src/notes/task-notes.md\", \"content\": \"enforced-explore-budget: seeded tests/unit/agent-explore-budget.test.ts \\u2014 read-only runs must halt at act.exploration.maxBeforeFirstWrite (default 20) via budgetExceeded with a .odysseus/stop-note.md handoff.\\n\"}"
+     }
+    }
+   ]
+  },
+  {
+   "toolCalls": [
+    {
+     "id": "c4",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\": \"npx vitest run tests/unit/agent-explore-budget.test.ts 2>&1 | tail -40\", \"timeoutMs\": 120000}"
+     }
+    }
+   ]
+  },
+  {
+   "content": "DONE"
+  }
+ ],
+ "acceptance": {
+  "artifacts": [
+   {
+    "path": "src/notes/task-notes.md",
+    "contains": [
+     "enforced-explore-budget",
+     "maxBeforeFirstWrite"
+    ]
+   }
+  ],
+  "toolResults": [
+   {
+    "toolCallId": "c4",
+    "outputContains": [
+     "agent-explore-budget",
+     "1 passed",
+     "exploration budget"
+    ]
+   }
+  ]
+ }
+}
