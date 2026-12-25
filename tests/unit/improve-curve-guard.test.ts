@@ -83,15 +83,15 @@ describe('rsi-curve', () => {
 
 describe('guardControlPlane', () => {
   it('blocks a diff that touches a protected path and names every violation', () => {
-    const result = guardControlPlane(['src/tools/file.ts', 'src/agent/waypoint.ts', 'src/measure/fitness.ts']);
+    const result = guardControlPlane(['src/tools/file.ts', 'src/improve/verify.ts', 'src/measure/fitness.ts']);
 
     expect(result.blocked).toBe(true);
-    expect(result.violations).toEqual(['src/agent/waypoint.ts', 'src/measure/fitness.ts']);
+    expect(result.violations).toEqual(['src/improve/verify.ts', 'src/measure/fitness.ts']);
   });
 
   it('protects the guard itself and build variants of protected files', () => {
     expect(guardControlPlane(['src/improve/control-plane.ts']).blocked).toBe(true);
-    expect(guardControlPlane(['src/agent/waypoint.js.map']).violations).toEqual(['src/agent/waypoint.js.map']);
+    expect(guardControlPlane(['src/improve/verify.js.map']).violations).toEqual(['src/improve/verify.js.map']);
   });
 
   it('lets every capability change through', () => {

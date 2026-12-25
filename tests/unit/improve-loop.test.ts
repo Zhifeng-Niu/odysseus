@@ -635,13 +635,13 @@ describe('the chain is reorganizable by a kept cycle', () => {
     expect(gitIn(f.cwd, 'status', '--porcelain').trim()).toBe('');
   }, 60_000);
 
-  it('tells an implementing waypoint that the chain is its to reorganize, and names what is not', () => {
-    const f = directionFixture();
-    void f;
+  it('tells an implementing waypoint what is its to reorganize — the chain, the policies, its own core — and names what is not', () => {
     const goal = implementationGoalFor('x', { id: 'x', goal: 'g', steps: [], acceptance: {} });
     expect(goal).toMatch(/src\/chain\/chain\.json/);
     expect(goal).toMatch(/src\/agent\/context\.ts/);
-    expect(goal).toMatch(/kernel and the judging procedure are not/);
+    expect(goal).toMatch(/src\/agent\/waypoint\.ts/);
+    expect(goal).toMatch(/src\/improve\/self-improve-loop\.ts/);
+    expect(goal).toMatch(/The judging procedure is not/);
   });
 });
 

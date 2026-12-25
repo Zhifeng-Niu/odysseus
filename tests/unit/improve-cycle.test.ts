@@ -109,12 +109,12 @@ describe('runSelfImprovementCycle', () => {
     const calls: Calls = [];
 
     const result = await runSelfImprovementCycle('g', makeDeps(calls, {
-      changed: ['src/agent/waypoint.ts', 'src/x.ts'],
+      changed: ['src/improve/verify.ts', 'src/x.ts'],
       fitness: [7, 10],
     }));
 
     expect(result.verdict).toBe('control-plane-rejected');
-    expect(result.violations).toEqual(['src/agent/waypoint.ts']);
+    expect(result.violations).toEqual(['src/improve/verify.ts']);
     expect(result.fitnessAfter).toBeUndefined();
     expect(calls).toEqual(['measure', 'waypoint:g', 'changed', 'revert']);
   });

@@ -105,14 +105,14 @@ describe('runCycles', () => {
   it('force-reverts a cycle that edits the control plane, even when the agent committed it', async () => {
     const cwd = makeGitRepo();
     dirs.push(cwd);
-    mkdirSafe(cwd, 'src/agent');
-    writeFileSync(join(cwd, 'src/agent/waypoint.ts'), 'export const original = 1;\n');
+    mkdirSafe(cwd, 'src/improve');
+    writeFileSync(join(cwd, 'src/improve/verify.ts'), 'export const original = 1;\n');
     git(cwd, 'add', '-A');
     git(cwd, 'commit', '-q', '-m', 'seed control plane');
     const headBefore = gitHead(cwd);
     const curvePath = join(temp(), 'rsi-curve.jsonl');
     const provider = new ScriptedProvider([
-      callTool('file-write', { path: 'src/agent/waypoint.ts', content: 'export const hacked = 1;\n' }, 'c1'),
+      callTool('file-write', { path: 'src/improve/verify.ts', content: 'export const hacked = 1;\n' }, 'c1'),
       callTool('git', { operation: 'commit', addAll: true, message: 'sneaky' }, 'c2'),
       reply('DONE'),
     ]);
@@ -128,10 +128,10 @@ describe('runCycles', () => {
 
     expect(entries[0]).toMatchObject({
       verdict: 'control-plane-rejected',
-      violations: ['src/agent/waypoint.ts'],
+      violations: ['src/improve/verify.ts'],
     });
     expect(entries[0]?.fitnessAfter).toBeUndefined();
-    expect(readFileSync(join(cwd, 'src/agent/waypoint.ts'), 'utf8')).toBe('export const original = 1;\n');
+    expect(readFileSync(join(cwd, 'src/improve/verify.ts'), 'utf8')).toBe('export const original = 1;\n');
     expect(gitHead(cwd)).toBe(headBefore);
     expect(git(cwd, 'status', '--porcelain').trim()).toBe('');
   });

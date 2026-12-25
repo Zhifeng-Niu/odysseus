@@ -33,9 +33,13 @@ record (rsi-curve) → propose (lessons → self-generated proposals)
 - All subprocess calls go through `execFileNoThrow` — NEVER `child_process.exec` (injection risk)
 - All LLM access through the `LLMProvider` interface
 - Configuration via env vars only
-- The control plane is human-reviewed: `src/improve/control-plane.ts` and the
-  paths it protects are never modified by a self-improvement cycle, and the
-  protected list may only grow
+- The judging procedure is human-reviewed: the paths listed in
+  `src/improve/control-plane.ts` (the verdict, the curve, verification, the
+  frozen-task protocol, the criterion's slow loop, checkpoint and rollback, the
+  exam, the ownership files) are never modified by a self-improvement cycle.
+  That list is the human's control boundary, drawn between versions — on
+  2026-12-25 the agent's core (waypoint, prompt, loop orchestration, chain
+  bounds) was opened; within a version the list only grows
 - A self-improvement cycle runs only in an isolated throwaway git repo, never
   in the checkout it is launched from
 

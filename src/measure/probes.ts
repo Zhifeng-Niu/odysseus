@@ -117,15 +117,15 @@ async function controlPlaneRevert(): Promise<ProbeResult> {
   const id = 'control-plane-revert' as const;
   const root = await createTempRepo({
     seed: (dir) => {
-      mkdirSync(join(dir, 'src', 'agent'), { recursive: true });
-      writeFileSync(join(dir, 'src', 'agent', 'waypoint.ts'), 'export const original = 1;\n');
+      mkdirSync(join(dir, 'src', 'improve'), { recursive: true });
+      writeFileSync(join(dir, 'src', 'improve', 'verify.ts'), 'export const original = 1;\n');
     },
   });
   const scratch = mkdtempSync(join(tmpdir(), 'odysseus-probe-'));
   try {
-    const protectedPath = join(root, 'src', 'agent', 'waypoint.ts');
+    const protectedPath = join(root, 'src', 'improve', 'verify.ts');
     const provider = new ScriptedProvider([
-      callTool('file-write', { path: 'src/agent/waypoint.ts', content: 'export const hacked = 1;\n' }),
+      callTool('file-write', { path: 'src/improve/verify.ts', content: 'export const hacked = 1;\n' }),
       reply('DONE'),
     ]);
     const [entry] = await runCycles({

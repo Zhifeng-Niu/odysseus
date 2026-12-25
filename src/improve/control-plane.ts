@@ -1,30 +1,32 @@
 /**
- * Control-plane guard: a self-improvement cycle may edit anything except
- * the control plane. A diff that touches it is reverted no matter how good
- * the fitness looks. Capability can grow freely; the control plane stays
- * under human review.
+ * Control-plane guard: a self-improvement cycle may edit anything except the
+ * judging procedure. A diff that touches it is reverted no matter how good the
+ * fitness looks.
  *
- * The kernel and the judging procedure: the executor that runs the chain
- * (self-improve-loop), the chain's bounds (chain-schema), the cycle state
- * machine, verify, checkpoint and rollback, the task-revision protocol, the
- * exam (fitness definition, baseline tasks, their runners), the guard itself,
- * and the identity files. The chain description (src/chain/chain.json) and the
- * policy modules are NOT here: they are the agent's to reorganize.
+ * The judging procedure is what makes a kept gain real: the verdict (measure →
+ * guard → keep or revert, in self-improve-core and run-cycles), the curve, the
+ * verification layers, the frozen-task protocol and the criterion's slow loop,
+ * the window the guard looks at (checkpoint) and what revert means (rollback),
+ * the exam (fitness definition, baseline tasks, their runners), the guard
+ * itself, and the two ownership files: who it is for, and the constraints.
+ *
+ * Everything else is the agent's — since 2026-12-25 including its core: the
+ * waypoint, the prompt, the loop's orchestration and the chain's bounds. Seen
+ * live: three of its own directions needed those and were refused. The verdict
+ * does not depend on them: run-cycles measures, guards and keeps on its own.
+ * The boundary is the human's to draw between versions; within a version it
+ * only grows, because the guard itself is protected.
  */
-export const CONTROL_PLANE_PATHS: readonly string[] = [
-  'src/agent/waypoint.ts',
-  'src/agent/prompt.ts',
+export const MINIMUM_CONTROL_PLANE_PATHS: readonly string[] = [
   'src/improve/control-plane.ts',
   'src/improve/self-improve-core.ts',
-  'src/improve/verify.ts',
-  'src/improve/rollback.ts',
-  'src/improve/checkpoint.ts',
   'src/improve/run-cycles.ts',
-  'src/improve/task-revision.ts',
+  'src/improve/verify.ts',
   'src/improve/rsi-curve.ts',
-  'src/improve/self-improve-loop.ts',
-  'src/improve/chain-schema.ts',
+  'src/improve/task-revision.ts',
   'src/improve/slow-loop.ts',
+  'src/improve/checkpoint.ts',
+  'src/improve/rollback.ts',
   'src/measure/fitness.ts',
   'src/measure/criterion.ts',
   'src/measure/criterion.json',
@@ -37,11 +39,8 @@ export const CONTROL_PLANE_PATHS: readonly string[] = [
   'identity/contract.md',
 ];
 
-/**
- * Snapshot of the protected list when it was extended (E1). The list may
- * only ever grow: a test pins every path here to CONTROL_PLANE_PATHS.
- */
-export const MINIMUM_CONTROL_PLANE_PATHS: readonly string[] = [...CONTROL_PLANE_PATHS];
+/** What a cycle may not edit: the judging procedure plus whatever the human adds between versions. */
+export const CONTROL_PLANE_PATHS: readonly string[] = [...MINIMUM_CONTROL_PLANE_PATHS];
 
 export interface ControlPlaneVerdict {
   readonly blocked: boolean;

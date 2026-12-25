@@ -682,7 +682,7 @@ export function implementationGoal(taskId: string, task: AuthoredTaskData): stri
     `Make the authored task "${taskId}" pass.`,
     'This task is a scripted test of the HARNESS, not a job to perform: a scripted provider replays its steps (tool calls with exact arguments) and its acceptance checks the results.',
     'Do NOT perform the edits yourself on this repository. Make the harness able to run the script: add or extend the tool or parameter the steps use, with unit tests, and register new tools in src/tools/default-registry.ts.',
-    'When the task is about how information flows, the chain is yours to reorganize: src/chain/chain.json (stages, order, triggers, budgets, verify layers) and the policy modules src/agent/context.ts and src/agent/budget.ts. The kernel and the judging procedure are not.',
+    'When the task is about how information flows or how the loop itself runs, these are yours to reorganize: the chain src/chain/chain.json (stages, order, triggers, budgets, verify layers), the policy modules src/agent/context.ts and src/agent/budget.ts, the waypoint src/agent/waypoint.ts, the prompt src/agent/prompt.ts, the loop src/improve/self-improve-loop.ts and the chain bounds src/improve/chain-schema.ts. The judging procedure is not: never edit a path listed in src/improve/control-plane.ts.',
     `Missing capability: ${task.capability ?? '(read the steps: the tool or parameter that errors today)'}`,
     `Task definition: ${JSON.stringify(task)}`,
     `Check with: npx tsx src/scripts/fitness.ts --task ${taskId}  (prints {"id","passed","reason"}; passed must become true)`,
