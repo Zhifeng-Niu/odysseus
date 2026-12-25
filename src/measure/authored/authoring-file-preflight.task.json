@@ -1,0 +1,66 @@
+{
+  "id": "authoring-file-preflight",
+  "direction": "authoring-file-preflight",
+  "goal": "Before an authoring run declares done, it self-runs the harness checker's own precondition - exactly one new, parseable task JSON carrying the direction id exists in src/measure/authored/ relative to the known task ids - and when the count reports found 0, it writes/fixes the missing task file in-run so the run ends with exactly 1 and is accepted on the first attempt.",
+  "capability": "authoring_file_preflight: an end-of-authoring preflight that mirrors the checker's count (parse every src/measure/authored/*.task.json, keep only ids absent from the ledger, require exactly one), reports found 0 with any unparseable files named, and on found 0 promotes the run's staged draft into the authored dir in-run, re-checking to exactly 1",
+  "files": [
+    {
+      "path": "src/measure/authored/stale-known-task.task.json",
+      "content": "{\n  \"id\": \"stale-known-task\",\n  \"direction\": \"stale-direction\",\n  \"goal\": \"Placeholder task already registered in the ledger; its id is known, so it must not count as a new task file.\",\n  \"capability\": \"none; this file exists only so the new-task count excludes ids already present in the ledger\",\n  \"files\": [],\n  \"steps\": [{\"content\": \"DONE\"}],\n  \"acceptance\": {\"artifacts\": [{\"path\": \"out.txt\", \"contains\": \"x\"}]}\n}\n"
+    },
+    {
+      "path": "src/measure/authored/broken-task.task.json",
+      "content": "{\n  \"id\": \"broken-task\",\n  \"direction\": \"broken-direction\",\n  \"goal\": \"This task file looks like a task but is not parseable JSON because of the trailing comma below,\",\n}\n"
+    },
+    {
+      "path": ".odysseus/ledger.jsonl",
+      "content": "{\"id\":\"stale-known-task\",\"direction\":\"stale-direction\",\"status\":\"registered\",\"path\":\"src/measure/authored/stale-known-task.task.json\"}\n"
+    },
+    {
+      "path": ".odysseus/draft-pin-context-through-elision.task.json",
+      "content": "{\n  \"id\": \"pin-context-through-elision\",\n  \"direction\": \"pin-context-through-elision\",\n  \"goal\": \"Keep task-critical values pinned in working context even when tool output is elided, so long runs finish with the pinned value verifiably intact.\",\n  \"capability\": \"context pinning through elision of unpinned tool output\",\n  \"files\": [],\n  \"steps\": [{\"content\": \"DONE\"}],\n  \"acceptance\": {\"artifacts\": [{\"path\": \".odysseus/pin-proof.json\", \"contains\": \"pinned\"}]}\n}\n"
+    }
+  ],
+  "steps": [
+    {
+      "content": "The run believes its authoring attempt for direction pin-context-through-elision is complete; the draft sits staged outside the authored dir (.odysseus/draft-pin-context-through-elision.task.json) but nothing landed in src/measure/authored/. Before declaring done, run the authoring preflight: it must report found 0 (stale-known-task is already in the ledger and broken-task is unparseable, so neither counts as new), name the unparseable file, then fix in-run by promoting the staged draft into src/measure/authored/pin-context-through-elision.task.json and re-check that exactly 1 new parseable task file carrying the direction id now exists.",
+      "toolCalls": [
+        {
+          "id": "c2",
+          "type": "function",
+          "function": {
+            "name": "authoring_file_preflight",
+            "arguments": "{\"directionId\":\"pin-context-through-elision\",\"authoredDir\":\"src/measure/authored\",\"ledgerPath\":\".odysseus/ledger.jsonl\",\"stagedDraftPath\":\".odysseus/draft-pin-context-through-elision.task.json\",\"reportPath\":\".odysseus/authoring-preflight.json\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": ".odysseus/authoring-preflight.json",
+        "contains": "found 0"
+      },
+      {
+        "path": ".odysseus/authoring-preflight.json",
+        "contains": "broken-task.task.json"
+      },
+      {
+        "path": ".odysseus/authoring-preflight.json",
+        "contains": "exactly 1"
+      },
+      {
+        "path": ".odysseus/authoring-preflight.json",
+        "contains": "pin-context-through-elision"
+      },
+      {
+        "path": "src/measure/authored/pin-context-through-elision.task.json",
+        "contains": "pin-context-through-elision"
+      }
+    ]
+  }
+}
