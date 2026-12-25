@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { LLMUsage } from '../llm/provider.js';
 
@@ -9,6 +9,37 @@ export interface BudgetState {
   usage: LLMUsage;
   /** Total tokens (input + output) one waypoint may spend, when given. */
   tokenBudget?: number;
+  /**
+   * Tool calls dispatched so far while no mutating call has run yet. When
+   * provided and >= the exploration cap, the waypoint is a read-only
+   * exploration run that must halt early (see loadExplorationCap).
+   */
+  toolCallsBeforeFirstMutation?: number;
+  /** Override for the exploration cap; defaults to loadExplorationCap(). */
+  explorationCap?: number;
+}
+
+/** Default pre-first-write exploration cap when chain.json says nothing. */
+export const DEFAULT_EXPLORATION_CAP = 20;
+
+/**
+ * The pre-first-write exploration cap from chain.json
+ * (`act.exploration.maxBeforeFirstWrite`, default 20). Read from the harness
+ * repo's chain.json (process.cwd), not the waypoint's sandbox cwd: the chain
+ * configuration belongs to the harness that runs the loop.
+ */
+export function loadExplorationCap(chainPath = 'src/chain/chain.json'): number {
+  try {
+    const raw = JSON.parse(readFileSync(resolve(process.cwd(), chainPath), 'utf8')) as {
+      act?: { exploration?: { maxBeforeFirstWrite?: number } };
+    };
+    const cap = raw?.act?.exploration?.maxBeforeFirstWrite;
+    return typeof cap === 'number' && Number.isFinite(cap) && cap > 0
+      ? Math.floor(cap)
+      : DEFAULT_EXPLORATION_CAP;
+  } catch {
+    return DEFAULT_EXPLORATION_CAP;
+  }
 }
 
 /**
@@ -29,6 +60,18 @@ export function budgetExceeded(state: BudgetState): string | null {
   perIterationTurnBoundary();
 
   const { tokenBudget, usage } = state;
+  // Exploration budget: a run that keeps calling read-only tools without ever
+  // mutating must halt at the cap instead of grinding toward maxIterations.
+  if (state.toolCallsBeforeFirstMutation !== undefined) {
+    const cap = state.explorationCap ?? loadExplorationCap();
+    if (Number.isFinite(cap) && state.toolCallsBeforeFirstMutation >= cap) {
+      return (
+        'exploration budget exceeded: ' +
+        `${state.toolCallsBeforeFirstMutation} read-only tool calls before the first mutating call ` +
+        `(cap ${cap} from chain.json act.exploration.maxBeforeFirstWrite)`
+      );
+    }
+  }
   if (tokenBudget === undefined) return null;
   const spent = usage.inputTokens + usage.outputTokens;
   if (Number.isNaN(spent) || Number.isNaN(tokenBudget)) {

@@ -23,6 +23,9 @@ export interface Chain {
     maxAuthoringAttempts: number;
     verifyLayers: readonly VerifyLayerName[];
     contextBudget: { maxToolResultChars: number; keepRecentExchanges: number };
+    exploration?: {
+      maxBeforeFirstWrite?: number;
+    };
   };
 }
 
@@ -41,7 +44,8 @@ export const DEFAULT_CHAIN: Chain = {
     maxAttemptsPerGoal: 3,
     maxAuthoringAttempts: 2,
     verifyLayers: ['progress', 'syntax', 'tests', 'artifact'],
-    contextBudget: { maxToolResultChars: 60_000, keepRecentExchanges: 2 },
+    contextBudget: { maxToolResultChars: 60000, keepRecentExchanges: 2 },
+    exploration: { maxBeforeFirstWrite: 20 },
   },
 };
 
@@ -52,6 +56,7 @@ export const BOUNDS = {
   maxOpenDirections: [1, 20],
   maxToolResultChars: [1_000, 200_000],
   keepRecentExchanges: [0, 10],
+  maxBeforeFirstWrite: [1, 99],
 } as const;
 
 const STAGES: readonly string[] = ['measure', 'reflect', 'select', 'act', 'record'];
@@ -108,6 +113,7 @@ export function validateChain(raw: unknown): ChainValidation {
     else for (const layer of act.verifyLayers) if (!LAYERS.includes(String(layer))) problems.push(`unknown verify layer ${String(layer)}`);
     bounded(problems, 'act.contextBudget.maxToolResultChars', act.contextBudget?.maxToolResultChars, BOUNDS.maxToolResultChars);
     bounded(problems, 'act.contextBudget.keepRecentExchanges', act.contextBudget?.keepRecentExchanges, BOUNDS.keepRecentExchanges);
+    bounded(problems, 'act.exploration.maxBeforeFirstWrite', act.exploration?.maxBeforeFirstWrite, BOUNDS.maxBeforeFirstWrite);
   }
 
   if (problems.length > 0) return { ok: false, problems };

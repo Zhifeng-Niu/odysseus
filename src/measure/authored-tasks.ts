@@ -1,5 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { readdir, readFile } from 'node:fs/promises';
 import type { LLMCompletion, ToolCall } from '../llm/provider.js';
 import type { TaskCase } from './task-suite.js';
@@ -92,6 +92,7 @@ export function copySupportScripts(repoCwd: string, root: string): string[] {
  */
 function normalizeAcceptance(
   acceptance: AuthoredTaskData['acceptance'],
+  steps: AuthoredTaskData['steps'],
 ): TaskCase['acceptance'] {
   if (!acceptance) return acceptance;
   const artifacts = (acceptance.artifacts ?? []).map((artifact) => {
@@ -99,13 +100,48 @@ function normalizeAcceptance(
     if (!Array.isArray(contains)) return artifact;
     return contains.map((fragment) => ({ path: artifact.path, contains: fragment }));
   });
-  return { ...acceptance, artifacts: artifacts.flat() };
+  // Authored tasks may pin a tool-result check by `toolCallId` (a scripted
+  // step's call id) instead of by tool name. The harness checker matches by
+  // tool name only, so resolve ids against the task's own steps and expand
+  // `outputContains` arrays into one entry per substring (an AND).
+  const callIdToTool = new Map<string, string>();
+  for (const step of steps) {
+    for (const call of step.toolCalls ?? []) {
+      if (call?.id && call?.function?.name) callIdToTool.set(call.id, call.function.name);
+    }
+  }
+  const toolResults = (acceptance.toolResults ?? [])
+    .map((entry) => {
+      const spec = entry as AuthoredToolResultAcceptance;
+      const tool = spec.tool ?? (spec.toolCallId ? callIdToTool.get(spec.toolCallId) : undefined);
+      if (!tool) return [];
+      const contains = Array.isArray(spec.outputContains)
+        ? spec.outputContains
+        : [spec.outputContains];
+      return contains.map((fragment) => ({ tool, contains: fragment }));
+    })
+    .flat();
+  return {
+    ...acceptance,
+    artifacts: artifacts.flat(),
+    ...(toolResults.length > 0 ? { toolResults } : {}),
+  };
+}
+
+interface AuthoredToolResultAcceptance {
+  tool?: string;
+  toolCallId?: string;
+  outputContains: string | string[];
 }
 
 export function taskFromData(data: AuthoredTaskData, repoCwd: string = process.cwd()): TaskCase {
   const files = data.files ?? [];
   const steps = data.steps.map(toCompletion).filter((step): step is LLMCompletion => step !== null);
   const seedFiles = (root: string) => {
+    // Harness support first (repo src/tests/configs/node_modules) so the
+    // sandbox can run repo tooling (e.g. `npx vitest run` with relative
+    // `src/` imports); task files land after and win on path conflicts.
+    copyHarnessSupport(repoCwd, root);
     for (const file of files) {
       mkdirSync(dirname(join(root, file.path)), { recursive: true });
       writeFileSync(join(root, file.path), file.content);
@@ -117,7 +153,7 @@ export function taskFromData(data: AuthoredTaskData, repoCwd: string = process.c
     goal: data.goal,
     ...(files.length > 0 ? { seed: seedFiles } : {}),
     steps: () => steps,
-    acceptance: normalizeAcceptance(data.acceptance),
+    acceptance: normalizeAcceptance(data.acceptance, data.steps),
   };
 }
 
@@ -171,4 +207,45 @@ function toToolCall(raw: unknown): ToolCall | null {
     return null;
   }
   return { id: record.id, type: 'function', function: { name: fn.name, arguments: fn.arguments } };
+}
+/**
+ * Authored tasks whose steps run repo tooling inside the sandbox (e.g.
+ * `npx vitest run tests/unit/….test.ts` where the seeded test imports
+ * `../../src/agent/….js`) need the harness itself in the seeded sandbox:
+ * the repo's `src/` and `tests/` trees, root configs, and a `node_modules`
+ * link to the shared install. Task files land after (win on conflicts).
+ */
+export function copyHarnessSupport(repoCwd: string, seedRoot: string): string[] {
+  const copied: string[] = [];  for (const name of ['package.json', 'tsconfig.json']) {
+    const source = join(repoCwd, name);
+    if (existsSync(source) && statSync(source).isFile()) {
+      copyFileSync(source, join(seedRoot, name));
+      copied.push(name);
+    }
+  }
+  for (const entry of readdirSync(repoCwd)) {
+    if (!/^(vitest|vite)\.config\./.test(entry)) continue;
+    const source = join(repoCwd, entry);
+    if (statSync(source).isFile()) {
+      copyFileSync(source, join(seedRoot, entry));
+      copied.push(entry);
+    }
+  }
+  for (const dir of ['src', 'tests']) {
+    const source = join(repoCwd, dir);
+    if (existsSync(source) && statSync(source).isDirectory()) {
+      cpSync(source, join(seedRoot, dir), { recursive: true });
+      copied.push(`${dir}/`);
+    }
+  }
+  const nodeModules = join(repoCwd, 'node_modules');
+  if (existsSync(nodeModules)) {
+    try {
+      symlinkSync(nodeModules, join(seedRoot, 'node_modules'), 'dir');
+      copied.push('node_modules');
+    } catch {
+      // best effort: leave whatever is already there
+    }
+  }
+  return copied;
 }

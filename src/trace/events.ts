@@ -6,8 +6,8 @@ export type WaypointOutcome = 'success' | 'failure' | 'abandoned';
 export type TraceEventInput =
   | { type: 'waypoint-start'; goal: string }
   | { type: 'assistant'; content: string; toolCalls: number; usage: LLMUsage }
-  | { type: 'tool-call'; tool: string; args: string }
-  | { type: 'tool-result'; tool: string; ok: boolean; summary: string }
+  | { type: 'tool-call'; callId?: string; tool: string; args: string }
+  | { type: 'tool-result'; callId?: string; tool: string; ok: boolean; summary: string }
   | { type: 'verify'; layer: string; verdict: 'pass' | 'fail'; detail: string }
   | { type: 'compacted'; beforeChars: number; afterChars: number }
   | { type: 'stage'; stage: string }

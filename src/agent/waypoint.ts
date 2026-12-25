@@ -1,8 +1,10 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ChatMessage, LLMProvider, LLMUsage } from '../llm/provider.js';
 import { createCheckpoint } from '../improve/checkpoint.js';
 import { buildSystemPrompt } from './prompt.js';
 import { compactHistory, DEFAULT_CONTEXT_BUDGET, toolResultChars, type ContextBudget } from './context.js';
-import { budgetExceeded } from './budget.js';
+import { budgetExceeded, loadExplorationCap } from './budget.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { ToolResult } from '../tools/types.js';
 import type { TraceRecorder } from '../trace/recorder.js';
@@ -75,6 +77,12 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
   let iterations = 0;
   let doneNudged = false;
   let closingCallUsed = false;
+  // Exploration budget (chain.json act.exploration.maxBeforeFirstWrite):
+  // every dispatched call counts until the first mutating one lands.
+  const explorationCap = loadExplorationCap();
+  let preMutationCalls = 0;
+  let firstMutationCallIndex: number | null = null;
+  let totalToolCalls = 0;
 
   const dispatchGuarded = async (
     name: string,
@@ -181,10 +189,20 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
 
     history.push({ role: 'assistant', content: completion.content, toolCalls });
     for (const call of toolCalls) {
-      trace.record({ type: 'tool-call', tool: call.function.name, args: call.function.arguments });
-      const result = await dispatchGuarded(call.function.name, parseArgs(call.function.arguments));
+      const parsedArgs = parseArgs(call.function.arguments);
+      totalToolCalls += 1;
+      if (firstMutationCallIndex === null) {
+        if (registry.mayMutate(call.function.name, parsedArgs)) {
+          firstMutationCallIndex = totalToolCalls;
+        } else {
+          preMutationCalls += 1;
+        }
+      }
+      trace.record({ type: 'tool-call', callId: call.id, tool: call.function.name, args: call.function.arguments });
+      const result = await dispatchGuarded(call.function.name, parsedArgs);
       trace.record({
         type: 'tool-result',
+        callId: call.id,
         tool: call.function.name,
         ok: result.ok,
         summary: result.ok ? result.value : result.error,
@@ -195,6 +213,58 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
         content: result.ok ? result.value : `ERROR: ${result.error}`,
       });
     }
+    // Policies also fire right after an iteration's tool work: an exploration
+    // breach is known the moment the cap-crossing call ran, so the halt lands
+    // before the next provider call is opened.
+    const afterTools = budgetExceeded({
+      iterations,
+      maxIterations,
+      usage,
+      ...(options.tokenBudget !== undefined ? { tokenBudget: options.tokenBudget } : {}),
+      ...(firstMutationCallIndex === null
+        ? { toolCallsBeforeFirstMutation: preMutationCalls, explorationCap }
+        : {}),
+    });
+    if (afterTools !== null) {
+      if (/exploration budget/i.test(afterTools)) {
+        writeStopNote(cwd, afterTools, { iterations, preMutationCalls, cap: explorationCap });
+      }
+      return finish('failure', '', afterTools);
+    }
+  }
+}
+
+/**
+ * Plan-or-stop handoff for an exploration-budget halt: a structured note at
+ * the fixed harness path a retry run can consume. Best effort — the note must
+ * never mask the halt itself.
+ */
+function writeStopNote(
+  cwd: string,
+  reason: string,
+  facts: { iterations: number; preMutationCalls: number; cap: number }
+): void {
+  try {
+    const dir = join(cwd, '.odysseus');
+    mkdirSync(dir, { recursive: true });
+    const note = [
+      '# waypoint stop note',
+      '',
+      'Blocker: exploration budget exceeded before the first mutating tool call.',
+      '',
+      `Evidence: ${facts.preMutationCalls} read-only tool calls across ${facts.iterations} iterations; ` +
+        `cap ${facts.cap} from chain.json act.exploration.maxBeforeFirstWrite.`,
+      '',
+      'Next steps: plan the change, then make the first mutating edit within the cap ' +
+        `(reach a write within ${facts.cap} tool calls) or stop cleanly; a retry should ` +
+        'consume this plan instead of re-exploring from scratch.',
+      '',
+      `Reason: ${reason}`,
+      '',
+    ].join('\n');
+    writeFileSync(join(dir, 'stop-note.md'), note);
+  } catch {
+    // best effort
   }
 }
 

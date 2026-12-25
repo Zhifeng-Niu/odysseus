@@ -13,6 +13,7 @@
     "maxAttemptsPerGoal": 3,
     "maxAuthoringAttempts": 2,
     "verifyLayers": ["progress", "syntax", "tests", "artifact"],
-    "contextBudget": { "maxToolResultChars": 60000, "keepRecentExchanges": 2 }
+    "contextBudget": { "maxToolResultChars": 60000, "keepRecentExchanges": 2 },
+    "exploration": { "maxBeforeFirstWrite": 20 }
   }
 }
