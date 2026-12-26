@@ -3,6 +3,15 @@ import { execFileNoThrow } from '../../src/util/exec.js';
 
 const node = process.execPath;
 
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 describe('execFileNoThrow', () => {
   it('resolves exit code 0 and stdout for a successful command', async () => {
     const args = ['-e', "console.log('hi')"] as const;
@@ -13,6 +22,33 @@ describe('execFileNoThrow', () => {
     expect(result.stdout).toBe('hi\n');
     expect(result.command).toBe(node);
     expect(result.args).toEqual(args);
+  });
+
+  it('kills the whole process tree on timeout, not just the direct child', async () => {
+    // Seen live: a measurement that timed out left the sandbox's `npm test`
+    // and its ten vitest workers running as orphans; every cycle leaked one
+    // more tree until the machine ran out of memory.
+    const tree = [
+      '-e',
+      "const { spawn } = require('node:child_process');" +
+        "const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });" +
+        "console.log(g.pid); setInterval(() => {}, 1000);",
+    ] as const;
+
+    // Long enough for the child to print even on a machine under load.
+    const result = await execFileNoThrow(node, tree, { timeoutMs: 3000 });
+    const grandchild = Number.parseInt(result.stdout.trim(), 10);
+
+    expect(result.exitCode).not.toBe(0);
+    expect(Number.isInteger(grandchild) && grandchild > 0).toBe(true);
+    // A killed orphan is reaped by launchd, which can take a moment under load.
+    const deadline = Date.now() + 3000;
+    while (alive(grandchild) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const survived = alive(grandchild);
+    if (survived) process.kill(grandchild, 'SIGKILL');
+    expect(survived).toBe(false);
   });
 
   it('resolves the exit code and stderr for a failing command instead of throwing', async () => {
