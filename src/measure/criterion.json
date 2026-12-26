@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generation": 7,
+  "generation": 9,
   "dimensions": [
     {
       "name": "human",
@@ -11,8 +11,8 @@
     {
       "name": "authored",
       "weight": 3,
-      "target": 7,
-      "note": "self-authored gains, up to target; raised from 3 to 4 by the kernel on saturation (live 2026-12-25 00:16, separation now 9.25 vs former self 7.0)"
+      "target": 9,
+      "note": "self-authored gains, up to target; raised to 8 by the kernel on saturation (live 2026-12-26 18:22, separation 9.625 vs former self 7.0), then to 9 (live 2026-12-26 20:28, separation 9.333 vs 7.0)"
     },
     {
       "name": "unit",
