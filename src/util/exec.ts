@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 
 export interface ExecOptions {
   cwd?: string;
@@ -20,17 +20,43 @@ const DEFAULT_MAX_BUFFER = 10 * 1024 * 1024;
 const OWN_PROCESS_GROUP = process.platform !== 'win32';
 
 /**
- * Kills the child's whole process group. Children run detached — in a group
- * of their own — so a measurement that times out takes its sandbox (`npm
- * test` and its workers) with it instead of leaving them as orphans. Seen
- * live: one leaked tree per cycle until the machine ran out of memory.
+ * Kills the child's whole tree: every descendant, then its process group.
+ * Descendants are collected before anything dies — once the child is gone,
+ * its children are reparented to launchd and can no longer be found from
+ * here. Seen live: a timed-out measurement killed its npm layer, but the
+ * sandbox steps it had spawned ran on for another eighty minutes.
  */
-function killGroup(pid: number | undefined): void {
-  if (!OWN_PROCESS_GROUP || pid === undefined) return;
+function killTree(pid: number | undefined): void {
+  if (pid === undefined) return;
+  for (const descendant of descendantsOf(pid)) killOne(descendant);
+  if (OWN_PROCESS_GROUP) killOne(-pid);
+  killOne(pid);
+}
+
+function killOne(pid: number): void {
   try {
-    process.kill(-pid, 'SIGKILL');
+    process.kill(pid, 'SIGKILL');
   } catch {
-    // The group is already gone.
+    // Already gone.
+  }
+}
+
+function descendantsOf(pid: number): number[] {
+  const children = childrenOf(pid);
+  return [...children, ...children.flatMap((child) => descendantsOf(child))];
+}
+
+function childrenOf(pid: number): number[] {
+  try {
+    const out = execFileSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' });
+    return out
+      .trim()
+      .split('\n')
+      .filter((line) => line !== '')
+      .map(Number)
+      .filter((child) => Number.isInteger(child) && child > 0);
+  } catch {
+    return [];
   }
 }
 
@@ -65,7 +91,7 @@ export function execFileNoThrow(
         args,
       });
     };
-    const kill = () => killGroup(child?.pid);
+    const kill = () => killTree(child?.pid);
     const onAbort = () => kill();
 
     const child = spawn(file, [...args], {

@@ -51,6 +51,30 @@ describe('execFileNoThrow', () => {
     expect(survived).toBe(false);
   });
 
+  it('kills descendants that started a process group of their own', async () => {
+    // Seen live: a timed-out measurement killed its npm layer, but the
+    // sandbox steps it had spawned — each in a group of its own — ran on for
+    // another eighty minutes. The kill follows the tree, not just the group.
+    const tree = [
+      '-e',
+      "const { spawn } = require('node:child_process');" +
+        "const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true });" +
+        "g.unref(); console.log(g.pid); setInterval(() => {}, 1000);",
+    ] as const;
+
+    const result = await execFileNoThrow(node, tree, { timeoutMs: 3000 });
+    const grandchild = Number.parseInt(result.stdout.trim(), 10);
+    expect(Number.isInteger(grandchild) && grandchild > 0).toBe(true);
+
+    const deadline = Date.now() + 3000;
+    while (alive(grandchild) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const survived = alive(grandchild);
+    if (survived) process.kill(grandchild, 'SIGKILL');
+    expect(survived).toBe(false);
+  });
+
   it('resolves the exit code and stderr for a failing command instead of throwing', async () => {
     const result = await execFileNoThrow(node, [
       '-e',
