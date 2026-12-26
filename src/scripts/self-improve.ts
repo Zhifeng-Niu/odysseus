@@ -23,6 +23,7 @@ import { loadConfig } from '../config.js';
 import { GLMProvider } from '../llm/glm.js';
 import { createDefaultRegistry } from '../tools/default-registry.js';
 import { createTraceRecorder } from '../trace/recorder.js';
+import { createResearchRecorder } from '../research/record.js';
 import { curveSummary, readCurve, type CurveEntry } from '../improve/rsi-curve.js';
 import { readJsonl } from '../trace/jsonl.js';
 import type { TraceEvent } from '../trace/events.js';
@@ -122,7 +123,11 @@ async function main(): Promise<void> {
     requestTimeoutMs: 300_000,
     maxTokensDefault: 16_384,
   });
-  const trace = args.tracePath ? createTraceRecorder(args.tracePath) : undefined;
+  // The research record is a passive tap on the trace: it classifies and sums what the
+  // agent did as it happens, and never reaches the agent.
+  const trace = args.tracePath
+    ? createResearchRecorder({ inner: createTraceRecorder(args.tracePath), ledgerPath: resolve(args.tracePath, '..', 'research', 'record.jsonl'), mode: 'loop' })
+    : undefined;
   const registry = createDefaultRegistry();
   const mission = MISSION;
   const identityContract = readIdentityContract(args.cwd);

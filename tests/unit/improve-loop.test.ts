@@ -382,6 +382,26 @@ describe('runSelfImprovementLoop with seeded experience', () => {
     expect(dreamPrompt).toContain('add grep: success, 4 iterations, 2 tool calls, 2 exploration');
   }, 60_000);
 
+  it('records what it measured and decided on the trace — the research record reads it from there', async () => {
+    const f = directionFixture();
+    const tracePath = join(f.scratch, 'events.jsonl');
+    const trace = createTraceRecorder(tracePath);
+    const provider = new ScriptedProvider([
+      reply(DREAM_REPO_MAP),
+      callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: REPO_MAP_TASK }, 'a1'),
+      reply('DONE'),
+    ]);
+
+    await runSelfImprovementLoop({ ...v3Options(f, provider), cycles: 1, trace });
+    await trace.flush();
+
+    const events = (await readJsonl(tracePath)) as Array<{ type: string; score?: number; verdict?: string; proposal?: string }>;
+    const measure = events.find((event) => event.type === 'measure');
+    expect(typeof measure?.score).toBe('number');
+    const decision = events.find((event) => event.type === 'decision');
+    expect(decision).toMatchObject({ verdict: 'authored', proposal: 'Author a task for direction "repo-map"' });
+  }, 60_000);
+
   it('feeds real usage into the first reflection, when the world has spoken', async () => {
     const f = directionFixture();
     const ledger = join(f.scratch, 'world.jsonl');

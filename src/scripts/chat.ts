@@ -19,6 +19,7 @@ import { loadConfig } from '../config.js';
 import { GLMProvider } from '../llm/glm.js';
 import { createDefaultRegistry } from '../tools/default-registry.js';
 import { createTraceRecorder } from '../trace/recorder.js';
+import { createResearchRecorder } from '../research/record.js';
 import { reactToLastTurn, worldLedgerPath } from '../world/ledger.js';
 import { SERVE_MISSION, serveTurn } from '../world/serve.js';
 
@@ -71,7 +72,12 @@ async function main(): Promise<void> {
   });
   const registry = createDefaultRegistry();
   const ledger = worldLedgerPath() ?? resolve(args.cwd, '.odysseus', 'world.jsonl');
-  const trace = createTraceRecorder(join(dirname(ledger), 'sessions', `${args.session}.jsonl`));
+  // Same passive research record as the loop's, in serving mode.
+  const trace = createResearchRecorder({
+    inner: createTraceRecorder(join(dirname(ledger), 'sessions', `${args.session}.jsonl`)),
+    ledgerPath: join(dirname(ledger), 'research', 'record.jsonl'),
+    mode: 'serving',
+  });
   const contract = identityContract(process.cwd());
   const mission = contract ? `${SERVE_MISSION}\n\nIdentity contract:\n${contract}` : SERVE_MISSION;
   const serve = (request: string) =>

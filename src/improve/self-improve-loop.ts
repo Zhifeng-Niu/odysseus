@@ -278,6 +278,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
   async function measureStage(): Promise<void> {
     try {
       state.before = await measure();
+      trace.record({ type: 'measure', score: state.before.score, ...(state.before.criterionGeneration !== undefined ? { generation: state.before.criterionGeneration } : {}) });
     } catch (err) {
       // A measurement that dies (timeout under load) says nothing about the agent.
       lastMeasureError = err instanceof MeasureError ? err.message : err instanceof Error ? err.message : String(err);
@@ -544,13 +545,22 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
   // ---- record -----------------------------------------------------------------------
 
   function recordExam(result: Extract<ActionResult, { kind: 'exam' }>): void {
-    lastFailed = result.entry?.verdict !== 'improved';
+    const entry = result.entry;
+    lastFailed = entry?.verdict !== 'improved';
+    if (entry) trace.record({ type: 'decision', verdict: entry.verdict, ...(entry.delta !== undefined ? { delta: entry.delta } : {}), ...(entry.commit ? { commit: entry.commit } : {}), proposal: entry.proposal });
   }
 
   async function recordDirection(result: Extract<ActionResult, { kind: 'direction' }>): Promise<void> {
     const { direction, taskId, frozen, entry, after, revision } = result;
     const kept = entry?.verdict === 'improved';
     lastFailed = !kept;
+    trace.record({
+      type: 'decision',
+      verdict: kept ? 'improved' : (entry?.verdict ?? 'failure'),
+      ...(entry?.delta !== undefined ? { delta: entry.delta } : {}),
+      ...(entry?.commit ? { commit: entry.commit } : {}),
+      proposal: `Make the authored task "${taskId}" pass.`,
+    });
     if (!kept) {
       // A retry must learn WHY the task still fails, not just "delta 0".
       const reason = after?.summary.results.find((r) => r.id === taskId)?.reason;
@@ -616,6 +626,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
     });
     authored += 1;
     await setDirection(direction.id, 'pursuing', { taskId: validation.data.id });
+    trace.record({ type: 'decision', verdict: 'authored', proposal: `Author a task for direction "${direction.id}"` });
   }
 
   async function abandonAuthoring(direction: Direction, attempts: number, reason: string): Promise<void> {
@@ -627,6 +638,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       kind: 'failed',
       detail: `authoring attempt ${attempts} failed: ${reason}`,
     });
+    trace.record({ type: 'decision', verdict: 'authoring-failed', proposal: `Author a task for direction "${direction.id}"` });
     const status = attempts >= chain.act.maxAuthoringAttempts ? 'abandoned' : 'open';
     await setDirection(direction.id, status);
   }

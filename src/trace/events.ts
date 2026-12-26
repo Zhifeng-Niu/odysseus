@@ -11,6 +11,8 @@ export type TraceEventInput =
   | { type: 'verify'; layer: string; verdict: 'pass' | 'fail'; detail: string }
   | { type: 'compacted'; beforeChars: number; afterChars: number }
   | { type: 'stage'; stage: string }
+  | { type: 'measure'; score: number; generation?: number }
+  | { type: 'decision'; verdict: string; delta?: number; commit?: string; proposal: string }
   | {
       type: 'waypoint-end';
       outcome: WaypointOutcome;
