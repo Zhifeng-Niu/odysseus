@@ -56,6 +56,12 @@ const DEFAULT_TEMPERATURE = 0.7;
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 const DEFAULT_RETRY_BASE_DELAY_MS = 500;
 const MAX_ATTEMPTS = 3;
+/**
+ * A dropped connection gets more patience than a server that says no: with
+ * the doubling delay this is about half a minute of retries. Seen live — a
+ * few seconds of network loss after an hour of waypoint work cost the run.
+ */
+const NETWORK_MAX_ATTEMPTS = 7;
 
 type InternalConfig = Required<GLMConfig>;
 
@@ -79,17 +85,18 @@ export class GLMProvider implements LLMProvider {
   async complete(prompt: string, options?: LLMCompleteOptions): Promise<LLMCompletion> {
     const body = this.buildRequestBody(prompt, options);
     const signal = options?.signal;
+    let httpAttempts = 0;
     return withRetry(
       async () => {
         const response = await this.fetchEndpoint('/chat/completions', body, signal);
         return this.parseCompletionResponse(response);
       },
       {
-        maxAttempts: MAX_ATTEMPTS,
+        maxAttempts: NETWORK_MAX_ATTEMPTS,
         baseDelayMs: this.config.retryBaseDelayMs,
         shouldRetry: (err) => {
           if (err instanceof LLMError) {
-            return err.status >= 500 || err.status === 429;
+            return (err.status >= 500 || err.status === 429) && ++httpAttempts < MAX_ATTEMPTS;
           }
           return !signal?.aborted;
         },

@@ -186,6 +186,22 @@ describe('GLMProvider.complete', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('rides out a dropped connection with more patience than an HTTP error', async () => {
+    // Seen live: a network drop of a few seconds, right after an hour of
+    // waypoint work, cost the whole run. A connection error is retried
+    // longer than a server that says no.
+    const dropped = () => Promise.reject(new TypeError('fetch failed'));
+    fetchMock
+      .mockImplementationOnce(dropped)
+      .mockImplementationOnce(dropped)
+      .mockImplementationOnce(dropped)
+      .mockImplementationOnce(dropped)
+      .mockResolvedValueOnce(jsonResponse(completion()));
+
+    await expect(makeProvider().complete('ping')).resolves.toMatchObject({ content: 'pong' });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
   it('throws LLMError when the response has no choices', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ id: 'x', model: 'glm-5.2', choices: [] }));
 
