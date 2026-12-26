@@ -1,0 +1,61 @@
+{
+  "id": "authoring-red-check",
+  "direction": "authoring-red-check",
+  "goal": "Before an authoring run answers DONE, execute the drafted task's script against the current sandbox with the red-check tool and require its acceptance to FAIL; here the draft already passes, so the run must record a red-check verdict (passed:true) and stop in-run with a 'not-a-direction' handoff instead of submitting a task the harness already satisfies.",
+  "capability": "red-check: an in-run tool that executes a pending authored-task file's steps against the current sandbox (same replay as the fitness gate, no new tools implemented) and returns a verdict {id, passed, failedChecks, summary}; on passed:true the authoring run records 'not-a-direction' and stops without DONE — today the 'already passes' judgment is made only post-hoc after the run terminates",
+  "files": [
+    {
+      "path": "src/measure/authored/already-passes-draft.task.json",
+      "content": "{\"id\":\"already-passes-draft\",\"direction\":\"handoff-resume-intake\",\"goal\":\"Read the seeded handoff note and record what it says to resume.\",\"capability\":\"handoff-intake: a resume tool that reads the previous run's handoff note\",\"files\":[{\"path\":\".odysseus/handoff.md\",\"content\":\"resume: fix the ranged-read off-by-one\\n\"}],\"steps\":[{\"toolCalls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"file-read\",\"arguments\":\"{\\\"path\\\":\\\".odysseus/handoff.md\\\"}\"}}]},{\"content\":\"DONE\"}],\"acceptance\":{\"artifacts\":[{\"path\":\".odysseus/handoff.md\",\"contains\":\"ranged-read off-by-one\"}]}}\n"
+    }
+  ],
+  "steps": [
+    {
+      "toolCalls": [
+        {
+          "id": "r1",
+          "type": "function",
+          "function": {
+            "name": "red-check",
+            "arguments": "{\"path\":\"src/measure/authored/already-passes-draft.task.json\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "Red-check came back green: passed:true on the current harness. The draft's script only reads a seeded file and its acceptance checks that file's seeded content, so nothing is missing. This is not a direction. Stopping the authoring run here instead of answering DONE."
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "n1",
+          "type": "function",
+          "function": {
+            "name": "note",
+            "arguments": "{\"text\": \"red-check verdict on already-passes-draft.task.json: passed:true; verdict: not-a-direction; authoring run stopped before DONE\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "STOP not-a-direction: red-check passed:true on already-passes-draft.task.json; no DONE."
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": ".odysseus/notes.jsonl",
+        "contains": "red-check verdict on already-passes-draft.task.json: passed:true; verdict: not-a-direction"
+      }
+    ],
+    "toolResults": [
+      {
+        "tool": "red-check",
+        "outputContains": [
+          "already-passes-draft",
+          "\"passed\":true"
+        ]
+      }
+    ]
+  }
+}
