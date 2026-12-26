@@ -1,0 +1,41 @@
+{
+  "id": "budget-visibility-in-prompt",
+  "direction": "budget-visibility-in-prompt",
+  "goal": "Every waypoint prompt carries a live budget line (iterations used/remaining, tool calls this iteration vs cap, exploration calls vs act.exploration.maxBeforeFirstWrite) so the agent paces itself before a breaker fires; verify by running a scripted read-only waypoint past the exploration cap and asserting the provider-visible prompt (ScriptedProvider.prompts[last]) matches /exploration|budget|iterations left/i with live counters.",
+  "capability": "buildSystemPrompt in src/agent/prompt.ts takes the live run-state (iterations used and remaining, tool calls this iteration vs per-iteration cap, exploration calls vs act.exploration.maxBeforeFirstWrite) and injects a budget section into the system prompt, and the waypoint loop passes that text as the prompt argument of provider.complete so ScriptedProvider.prompts[last] carries the live counters (today prompts[] records the empty string and the system prompt has no budget section)",
+  "files": [
+    {
+      "path": "tests/unit/agent-prompt-budget.test.ts",
+      "content": "import { describe, expect, it } from 'vitest';\nimport { mkdirSync, writeFileSync } from 'node:fs';\nimport { join } from 'node:path';\nimport { runWaypoint } from '../../src/agent/waypoint.js';\nimport { ScriptedProvider, callTool } from '../../src/llm/scripted.js';\nimport { createDefaultRegistry } from '../../src/tools/default-registry.js';\nimport { createTempRepo, removeTempRepo } from '../../src/measure/temp-repo.js';\n\n// Budget-visibility test (direction: budget-visibility-in-prompt).\n// The breakers (per-iteration cap, exploration cap) only stop a run after the\n// waste is done. The prompt itself must carry the live counters so the agent\n// can pace itself BEFORE a breaker fires.\n//\n// We script 22 read-only steps (past the default exploration cap of 20, well\n// under maxIterations), run the waypoint, and then assert the last\n// provider-visible prompt carries a budget section with live numbers.\n\nconst exploreSteps = Array.from({ length: 22 }, (_, i) =>\n  callTool('file-read', { path: i % 2 === 0 ? 'docs/spec.md' : 'docs/architecture.md' }));\n\ndescribe('budget visibility in the waypoint prompt', () => {\n  it('the last provider-visible prompt carries live budget counters after the exploration breach', async () => {\n    const repo = await createTempRepo({\n      seed: (root) => {\n        mkdirSync(join(root, 'docs'), { recursive: true });\n        writeFileSync(join(root, 'docs/spec.md'), '# spec\\nread me\\n');\n        writeFileSync(join(root, 'docs/architecture.md'), '# architecture\\nread me too\\n');\n      },\n    });\n    const provider = new ScriptedProvider(exploreSteps);\n    try {\n      await runWaypoint({\n        cwd: repo,\n        goal: 'read the docs and do not stop early',\n        provider,\n        registry: createDefaultRegistry(repo),\n        maxIterations: 50,\n      });\n\n      const prompts = (provider as unknown as { prompts: string[] }).prompts;\n      expect(prompts.length).toBeGreaterThan(0);\n      const last = prompts[prompts.length - 1];\n\n      // A budget section must exist and be visible to the provider.\n      expect(last).toMatch(/exploration|budget|iterations left/i);\n      // It must carry LIVE counters, not a static label: the exploration\n      // count and the cap, and the iteration accounting.\n      expect(last).toMatch(/iterations?\\s*(used|left|remaining)|iterations?\\s*\\d+\\s*\\/\\s*\\d+/i);\n      expect(last).toMatch(/exploration[^\\n]*\\d+\\s*\\/\\s*\\d+/i);\n    } finally {\n      removeTempRepo(repo);\n    }\n  }, 20_000);\n});\n"
+    }
+  ],
+  "steps": [
+    {
+      "toolCalls": [
+        {
+          "id": "c1",
+          "type": "function",
+          "function": {
+            "name": "bash",
+            "arguments": "{\"command\": \"npx vitest run tests/unit/agent-prompt-budget.test.ts\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": "tests/unit/agent-prompt-budget.test.ts",
+        "contains": "expect(last).toMatch(/exploration|budget|iterations left/i)"
+      },
+      {
+        "path": "src/agent/prompt.ts",
+        "contains": "iterations left"
+      }
+    ]
+  }
+}
