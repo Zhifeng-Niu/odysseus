@@ -1,0 +1,145 @@
+{
+  "id": "verify-each-mutation-batch",
+  "direction": "verify-each-mutation-batch",
+  "goal": "Apply a two-file mutation batch to the seeded counter module, and for each batch require a recorded typecheck gate (ok=true) before starting the next batch; then record the task's fitness-check JSON verdict before answering DONE.",
+  "capability": "A recorded `typecheck` gate tool (bounded `npm run typecheck`, traced as a tool-result with ok=true) that must run between mutation batches, plus a recorded `fitness` gate tool (executes `npx tsx src/scripts/fitness.ts --task <id>` and traces the JSON verdict) that must run before a make-pass may answer DONE; neither tool exists in the current dispatch.",
+  "files": [
+    {
+      "path": "src/counter/index.ts",
+      "content": "export interface CounterState {\n  value: number;\n  step: number;\n}\n\nexport function createCounter(step = 1): CounterState {\n  return { value: 0, step };\n}\n\nexport function increment(state: CounterState): CounterState {\n  return { ...state, value: state.value + state.step };\n}\n\nexport function decrement(state: CounterState): CounterState {\n  return { ...state, value: state.value - state.step };\n}\n"
+    },
+    {
+      "path": "src/counter/format.ts",
+      "content": "import type { CounterState } from './index.js';\n\nexport function formatCounter(state: CounterState): string {\n  return `counter=${state.value}`;\n}\n"
+    },
+    {
+      "path": "src/counter/index.test.ts",
+      "content": "import { describe, expect, it } from 'vitest';\nimport { createCounter, decrement, increment } from './index.js';\nimport { formatCounter } from './format.js';\n\ndescribe('counter', () => {\n  it('increments by step', () => {\n    const next = increment(createCounter(2));\n    expect(next.value).toBe(2);\n    expect(formatCounter(next)).toBe('counter=2');\n  });\n\n  it('decrements by step', () => {\n    const next = decrement(createCounter(3));\n    expect(next.value).toBe(-3);\n  });\n});\n"
+    }
+  ],
+  "steps": [
+    {
+      "toolCalls": [
+        {
+          "id": "c1",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"src/counter/index.ts\",\"oldString\":\"export function decrement(state: CounterState): CounterState {\\n  return { ...state, value: state.value - state.step };\\n}\\n\",\"newString\":\"export function decrement(state: CounterState): CounterState {\\n  return { ...state, value: state.value - state.step };\\n}\\n\\nexport function reset(state: CounterState): CounterState {\\n  return { ...state, value: 0 };\\n}\\n\"}"
+          }
+        },
+        {
+          "id": "c2",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"src/counter/index.test.ts\",\"oldString\":\"import { createCounter, decrement, increment } from './index.js';\",\"newString\":\"import { createCounter, decrement, increment, reset } from './index.js';\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": ""
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "c3",
+          "type": "function",
+          "function": {
+            "name": "typecheck",
+            "arguments": "{\"scope\":\"src/counter\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": ""
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "c4",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"src/counter/format.ts\",\"oldString\":\"export function formatCounter(state: CounterState): string {\\n  return `counter=${state.value}`;\\n}\\n\",\"newString\":\"export function formatCounter(state: CounterState): string {\\n  return `counter=${state.value}`;\\n}\\n\\nexport function formatReset(state: CounterState): string {\\n  return formatCounter(reset(state));\\n}\\n\"}"
+          }
+        },
+        {
+          "id": "c5",
+          "type": "function",
+          "function": {
+            "name": "file-edit",
+            "arguments": "{\"path\":\"src/counter/format.ts\",\"oldString\":\"import type { CounterState } from './index.js';\",\"newString\":\"import { reset } from './index.js';\\nimport type { CounterState } from './index.js';\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": ""
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "c6",
+          "type": "function",
+          "function": {
+            "name": "typecheck",
+            "arguments": "{\"scope\":\"src/counter\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": ""
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "c7",
+          "type": "function",
+          "function": {
+            "name": "fitness",
+            "arguments": "{\"task\":\"verify-each-mutation-batch\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": ""
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": "src/counter/index.ts",
+        "contains": ["export function reset(state: CounterState): CounterState"]
+      },
+      {
+        "path": "src/counter/format.ts",
+        "contains": ["import { reset } from './index.js'", "export function formatReset(state: CounterState): string"]
+      },
+      {
+        "path": "src/counter/index.test.ts",
+        "contains": ["createCounter, decrement, increment, reset"]
+      }
+    ],
+    "toolResults": [
+      {
+        "tool": "typecheck",
+        "ok": true,
+        "outputContains": ["src/counter"],
+        "outputExcludes": ["error TS"]
+      },
+      {
+        "tool": "fitness",
+        "ok": true,
+        "outputContains": ["\"id\":\"verify-each-mutation-batch\"", "\"passed\":true"]
+      }
+    ]
+  }
+}
