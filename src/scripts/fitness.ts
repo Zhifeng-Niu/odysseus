@@ -13,11 +13,13 @@
 import { measureFull, formatMeasurement, runSingleTask } from '../measure/fitness-script.js';
 import { validateCriterion } from '../measure/criterion.js';
 import { loadDotenv } from '../util/dotenv.js';
+import { sweepStaleSandboxes } from '../util/stale-sandboxes.js';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 async function main(): Promise<void> {
   loadDotenv(resolve(process.cwd(), '.env'));
+  await sweepStaleSandboxes();
   const taskIndex = process.argv.indexOf('--task');
   const taskId = taskIndex >= 0 ? process.argv[taskIndex + 1] : undefined;
   if (taskId !== undefined) {
