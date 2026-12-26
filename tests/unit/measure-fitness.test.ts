@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_CRITERION, type Criterion } from '../../src/measure/criterion.js';
 import {
   AUTHORED_TARGET,
   AUTHORED_WEIGHT,
@@ -76,6 +77,19 @@ describe('computeFitness', () => {
     }
     expect([HUMAN_WEIGHT, AUTHORED_WEIGHT, UNIT_WEIGHT, PROBE_WEIGHT]).toEqual([4, 3, 2, 1]);
     expect(AUTHORED_TARGET).toBe(3);
+  });
+
+  it('weighs the world only when the criterion counts it and the world has spoken', () => {
+    const withWorld: Criterion = {
+      ...DEFAULT_CRITERION,
+      dimensions: DEFAULT_CRITERION.dimensions
+        .map((d) => (d.name === 'probes' ? { ...d, weight: 0 } : d))
+        .concat({ name: 'world', weight: 1, target: 1 }),
+    };
+
+    expect(computeFitness({ ...full, authoredSucceeded: 3 }, withWorld)).toBe(9);
+    expect(computeFitness({ ...full, authoredSucceeded: 3, worldRate: 0.6 }, withWorld)).toBeCloseTo(9.6);
+    expect(computeFitness({ ...full, authoredSucceeded: 3, worldRate: 1 })).toBe(10);
   });
 });
 

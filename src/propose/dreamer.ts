@@ -40,6 +40,8 @@ export interface DreamInput {
   saturated?: { streak: number; generation: number };
   /** The criterion as it stands, so proposals can name what they would move. */
   criterion?: string;
+  /** How the world used the agent of late and how it reacted; absent before anyone has. */
+  world?: string;
 }
 
 const MAX_DIRECTIONS = 3;
@@ -50,7 +52,7 @@ You are given your recent experience (numbers from your own trace), your self-mo
 
 A direction is a falsifiable hypothesis about yourself: "I saw phenomenon P in my experience; if I could X, dimension D would improve."
 Every direction must:
-- cite evidence: a number or event from the experience or lessons (not a guess);
+- cite evidence: a number or event from the experience, the real usage, or lessons (not a guess);
 - be verifiable as a task that FAILS on your current harness and PASSES once you have the capability — say what that task looks like;
 - not duplicate anything in "I can" or an existing direction;
 - respect the identity contract, if one is given.
@@ -58,7 +60,7 @@ Every direction must:
 Prefer directions grounded in observed cost, repetition or failure: expensive exploration, repeated mistakes, capabilities you lacked. Do not propose abstract self-improvement. At most ${MAX_DIRECTIONS} directions. If you have nothing grounded to propose, return empty lists.
 The self-model may list weaknesses that newer evidence disproves: name those in resolvedWeaknesses so they are retired.
 
-You may also propose changes to the criterion — what counts as better — in criterionProposals. Rules: name a dimension, move its weight by at most 1 point (the weights must still sum to 10), raise a target only for a dimension that already meets its current one, and cite evidence. A proposal is applied only after a confirmation period and only if the new criterion is met by you and not by your former self.
+You may also propose changes to the criterion — what counts as better — in criterionProposals. Rules: name a dimension, move its weight by at most 1 point (the weights must still sum to 10), raise a target only for a dimension that already meets its current one, and cite evidence. A proposal is applied only after a confirmation period and only if the new criterion is met by you and not by your former self. The world dimension — how the world reacted to real usage — starts at weight 0; moving weight toward it is a proposal like any other, and it only earns anything once the world has spoken.
 
 Respond with JSON only, in this shape:
 {"directions":[{"id":"kebab-case-id","aspiration":"what you could do","rationale":"why it matters","evidence":"where you saw it","expectedDimension":"iterations|tokens|success rate|other","taskHint":"one sentence: the task that fails now"}],"weaknesses":["observed weakness"],"resolvedWeaknesses":["a listed weakness this evidence disproves"],"uncertainties":["open question"],"criterionProposals":[{"dimension":"human|authored|unit|probes","weight":5,"reason":"why this matters more now","evidence":"where you saw it"}]}`;
@@ -71,6 +73,7 @@ export function buildDreamPrompt(input: DreamInput): { systemPrompt: string; use
     sections.push(`identity contract (your directions must stay inside it):\n${input.identityContract}`);
   }
   sections.push(formatExperienceForPrompt(input.experience));
+  if (input.world) sections.push(input.world);
   sections.push(`Self-model:\n${formatSelfModel(input.selfModel)}`);
   if (input.criterion) sections.push(`Criterion (generation ${input.saturated?.generation ?? 'current'}, what counts as better):\n${input.criterion}`);
   if (input.saturated) {

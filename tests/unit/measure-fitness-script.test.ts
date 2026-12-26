@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { formatMeasurement, type FitnessMeasurement } from '../../src/measure/fitness-script.js';
+import { formatMeasurement, readWorldReading, type FitnessMeasurement } from '../../src/measure/fitness-script.js';
+import { appendTurn } from '../../src/world/ledger.js';
 
 const measurement: FitnessMeasurement = {
   score: 5.5,
@@ -33,5 +37,29 @@ describe('formatMeasurement', () => {
     expect(text).toContain('human 6/12 (0.500)  authored 0/0  unit green  probes 1.000');
     expect(text).toContain('FAIL grep-search: tool-result: no result recorded for grep');
     expect(text).not.toContain('hello-file');
+  });
+});
+
+describe('the world in a measurement', () => {
+  it('reads the world from the ledger the environment names, and is unmeasured without one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'odysseus-world-reading-'));
+    try {
+      const path = join(dir, 'turns.jsonl');
+      await appendTurn(path, { ts: '1', session: 's', cwd: '/', request: 'a', outcome: 'success', iterations: 1, reply: '', reaction: 'good' });
+      await appendTurn(path, { ts: '2', session: 's', cwd: '/', request: 'b', outcome: 'success', iterations: 1, reply: '', reaction: 'bad' });
+      await appendTurn(path, { ts: '3', session: 's', cwd: '/', request: 'c', outcome: 'success', iterations: 1, reply: '' });
+
+      expect(await readWorldReading({ ODYSSEUS_WORLD_LEDGER: path })).toEqual({ rated: 2, positive: 1, rate: 0.5 });
+      expect(await readWorldReading({ ODYSSEUS_WORLD_LEDGER: join(dir, 'missing.jsonl') })).toBeNull();
+      expect(await readWorldReading({})).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('prints how the world reacted, or that it has not spoken yet', () => {
+    const spoken = formatMeasurement({ ...measurement, world: { rated: 3, positive: 2, rate: 2 / 3 } }, { json: false });
+    expect(spoken).toContain('world 2/3 (0.667)');
+    expect(formatMeasurement(measurement, { json: false })).toContain('world unmeasured');
   });
 });

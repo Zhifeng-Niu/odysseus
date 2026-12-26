@@ -8,7 +8,12 @@ import { join } from 'node:path';
  * point per dimension, a confirmation period, and — for a new generation —
  * a separation test. Nothing else may edit it.
  */
-export type DimensionName = 'human' | 'authored' | 'unit' | 'probes';
+/**
+ * `world` is real usage: the share of served turns the world reacted well
+ * to (see src/world/). It enters the criterion with weight 0 — the loop may
+ * move weight toward it once there is something to weigh.
+ */
+export type DimensionName = 'human' | 'authored' | 'unit' | 'probes' | 'world';
 
 export interface Dimension {
   name: DimensionName;
@@ -46,7 +51,7 @@ export const DEFAULT_CRITERION: Criterion = {
   ],
 };
 
-const NAMES: readonly string[] = ['human', 'authored', 'unit', 'probes'];
+const NAMES: readonly string[] = ['human', 'authored', 'unit', 'probes', 'world'];
 
 export function isDimensionName(value: string): value is DimensionName {
   return NAMES.includes(value);
@@ -101,6 +106,7 @@ export interface DimensionReadings {
   authored?: number;
   unit?: number;
   probes?: number;
+  world?: number;
 }
 
 export type ProposalVerdict =

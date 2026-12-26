@@ -79,6 +79,25 @@ describe('criterion', () => {
   });
 });
 
+describe('the world dimension', () => {
+  it('counts real usage as a dimension: a weight move toward it is a move like any other', () => {
+    const withWorld: Criterion = {
+      ...DEFAULT_CRITERION,
+      dimensions: [
+        ...DEFAULT_CRITERION.dimensions.map((d) => (d.name === 'human' ? { ...d, weight: 3 } : d)),
+        { name: 'world', weight: 1, target: 1 },
+      ],
+    };
+
+    expect(validateCriterion(withWorld)).toEqual({ ok: true, criterion: withWorld });
+    const moved = applyWeightProposals(withWorld, [
+      { dimension: 'world', weight: 2 },
+      { dimension: 'unit', weight: 1 },
+    ]);
+    expect(moved.ok && moved.criterion.dimensions.find((d) => d.name === 'world')?.weight).toBe(2);
+  });
+});
+
 async function scoreWith(criterion: Criterion, counts: Parameters<typeof computeFitness>[0]): Promise<number> {
   return computeFitness(counts, criterion);
 }

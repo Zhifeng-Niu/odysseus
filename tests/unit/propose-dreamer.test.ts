@@ -220,3 +220,13 @@ describe('criterion proposals in a dream', () => {
     expect(systemPrompt).toMatch(/at most 1 point/);
   });
 });
+
+describe('real usage in the reflection', () => {
+  it("shows the world's turns when it has spoken, and counts them as evidence", () => {
+    const { systemPrompt, userPrompt } = buildDreamPrompt({ ...input, world: 'Real usage — the world asked (2 served, 1 reacted, 0 well received):\n- [BAD] "x" → failure' });
+
+    expect(userPrompt).toContain('[BAD] "x" → failure');
+    expect(systemPrompt).toMatch(/real usage/);
+    expect(buildDreamPrompt(input).userPrompt).not.toContain('Real usage');
+  });
+});

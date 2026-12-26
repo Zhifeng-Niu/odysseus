@@ -13,6 +13,8 @@ import { execFileNoThrow } from '../util/exec.js';
 import { DEFAULT_MEASURE_COMMAND, measureInRepo, runTaskInRepo, MeasureError } from '../measure/measure-in-repo.js';
 import type { FitnessMeasurement } from '../measure/fitness-script.js';
 import { authoredTaskPath, loadAuthoredTasks, type AuthoredTaskData } from '../measure/authored-tasks.js';
+import { readTurns, worldLedgerPath } from '../world/ledger.js';
+import { formatWorldForPrompt } from '../world/prompt.js';
 import type { TaskCase } from '../measure/task-suite.js';
 import { generateProposals, type Proposal } from '../propose/proposals.js';
 import { loadLessons, recordLesson } from '../propose/lessons.js';
@@ -359,6 +361,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       (triggers.includes('after-failure') && lastFailed) ||
       periodic;
     if (!wanted || openDirections(model).length >= chain.reflect.maxOpenDirections) return NO_DREAM;
+    const world = await worldAsItAsked();
     const dream = await reflect(options.provider, {
       experience: summarizeExperience(events, state.curve ?? [], { recent: 20 }),
       selfModel: model,
@@ -366,6 +369,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
       ...(options.identityContract !== undefined ? { identityContract: options.identityContract } : {}),
       criterion: JSON.stringify(criterion),
       ...(ceilingStreak >= 3 ? { saturated: { streak: ceilingStreak, generation: criterion.generation } } : {}),
+      ...(world !== null ? { world } : {}),
     });
     if (dream.criterionProposals.length > 0) {
       await queueProposals(slowLoop, dream.criterionProposals, {
@@ -427,6 +431,13 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
   }
 
   // ---- act --------------------------------------------------------------------------
+
+  /** The world's turns from the ledger the environment names; null before anyone has used the agent. */
+  async function worldAsItAsked(): Promise<string | null> {
+    const path = worldLedgerPath();
+    if (path === null) return null;
+    return formatWorldForPrompt(await readTurns(path));
+  }
 
   async function actExam(proposal: Proposal, before: FitnessMeasurement): Promise<ActionResult> {
     const [entry] = await runCycles({

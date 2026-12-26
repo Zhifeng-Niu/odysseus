@@ -23,6 +23,8 @@ export interface WaypointOptions {
   /** Total tokens one waypoint may spend before the budget policy stops it. */
   tokenBudget?: number;
   contextBudget?: ContextBudget;
+  /** Overrides the chain's pre-first-write exploration cap; Infinity lifts it (a served request may be read-only). */
+  explorationCap?: number;
 }
 
 export interface WaypointRun {
@@ -79,7 +81,7 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
   let closingCallUsed = false;
   // Exploration budget (chain.json act.exploration.maxBeforeFirstWrite):
   // every dispatched call counts until the first mutating one lands.
-  const explorationCap = loadExplorationCap();
+  const explorationCap = options.explorationCap ?? loadExplorationCap();
   let preMutationCalls = 0;
   let firstMutationCallIndex: number | null = null;
   let totalToolCalls = 0;

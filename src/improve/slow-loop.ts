@@ -57,6 +57,7 @@ export function readings(before: FitnessMeasurement): DimensionReadings {
     authored: before.authoredSucceeded,
     unit: before.unitPassed ? 1 : 0,
     probes: before.probeSuccessRate,
+    ...(before.world ? { world: before.world.rate } : {}),
   };
 }
 

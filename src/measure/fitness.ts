@@ -38,6 +38,8 @@ export interface FitnessRunners {
   runScriptedSuite(): Promise<ScriptedCounts>;
   runUnitSuite(): Promise<boolean>;
   runProbes(): Promise<SuiteCounts>;
+  /** How the world reacted to real usage of late; null while it has said nothing. */
+  readWorldRate?(): Promise<number | null>;
 }
 
 export interface FitnessReport {
@@ -45,6 +47,7 @@ export interface FitnessReport {
   authoredSucceeded: number;
   unitPassed: boolean;
   probeSuccessRate: number;
+  worldRate: number | null;
   score: number;
   criterionGeneration: number;
 }
@@ -57,17 +60,21 @@ export function computeFitness(
     unitPassed: boolean;
     probesSucceeded: number;
     probesTotal: number;
+    worldRate?: number;
   },
   criterion: Criterion = DEFAULT_CRITERION
 ): number {
   const humanRate = rate(counts.humanSucceeded, counts.humanTotal);
   const authored = (counts.authoredSucceeded ?? 0) / dimension(criterion, 'authored').target;
   const probeRate = rate(counts.probesSucceeded, counts.probesTotal);
+  // The world counts only where the criterion has it; an unmeasured world pays nothing.
+  const worldWeight = criterion.dimensions.find((d) => d.name === 'world')?.weight ?? 0;
   const score =
     dimension(criterion, 'human').weight * humanRate +
     dimension(criterion, 'authored').weight * Math.min(1, authored) +
     dimension(criterion, 'unit').weight * (counts.unitPassed ? 1 : 0) +
-    dimension(criterion, 'probes').weight * probeRate;
+    dimension(criterion, 'probes').weight * probeRate +
+    worldWeight * (counts.worldRate ?? 0);
   return score;
 }
 
@@ -75,6 +82,7 @@ export async function measureFitness(runners: FitnessRunners, criterion: Criteri
   const suite = await runners.runScriptedSuite();
   const unitPassed = await runners.runUnitSuite();
   const probes = await runners.runProbes();
+  const worldRate = (await runners.readWorldRate?.()) ?? null;
   const humanSuccessRate = rate(suite.humanSucceeded, suite.humanTotal);
   const probeSuccessRate = rate(probes.succeeded, probes.total);
   return {
@@ -82,6 +90,7 @@ export async function measureFitness(runners: FitnessRunners, criterion: Criteri
     authoredSucceeded: suite.authoredSucceeded,
     unitPassed,
     probeSuccessRate,
+    worldRate,
     criterionGeneration: criterion.generation,
     score: computeFitness(
       {
@@ -91,6 +100,7 @@ export async function measureFitness(runners: FitnessRunners, criterion: Criteri
         unitPassed,
         probesSucceeded: probes.succeeded,
         probesTotal: probes.total,
+        ...(worldRate === null ? {} : { worldRate }),
       },
       criterion
     ),

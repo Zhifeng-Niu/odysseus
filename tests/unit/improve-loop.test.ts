@@ -12,6 +12,7 @@ import { readJsonl } from '../../src/trace/jsonl.js';
 import { loadLessons } from '../../src/propose/lessons.js';
 import { loadSelfModel } from '../../src/propose/self-model.js';
 import { readLedger } from '../../src/propose/authoring.js';
+import { appendTurn } from '../../src/world/ledger.js';
 import { gitIn } from '../helpers/git-repo.js';
 import { ScriptedProvider, callTool, reply } from '../../src/llm/scripted.js';
 import { createDefaultRegistry } from '../../src/tools/default-registry.js';
@@ -379,6 +380,34 @@ describe('runSelfImprovementLoop with seeded experience', () => {
     const dreamPrompt = provider.options[0]?.systemPrompt ? provider.prompts[0] : '';
     expect(dreamPrompt).toContain('waypoints: 1');
     expect(dreamPrompt).toContain('add grep: success, 4 iterations, 2 tool calls, 2 exploration');
+  }, 60_000);
+
+  it('feeds real usage into the first reflection, when the world has spoken', async () => {
+    const f = directionFixture();
+    const ledger = join(f.scratch, 'world.jsonl');
+    const provider = new ScriptedProvider([reply(EMPTY_DREAM_JSON)]);
+    await appendTurn(ledger, {
+      ts: '2026-12-26T10:00:00.000Z',
+      session: 's',
+      cwd: '/',
+      request: 'add a README',
+      outcome: 'failure',
+      iterations: 40,
+      reply: 'ran out of iterations before writing',
+      reaction: 'bad',
+    });
+    const before = process.env.ODYSSEUS_WORLD_LEDGER;
+    process.env.ODYSSEUS_WORLD_LEDGER = ledger;
+    try {
+      await runSelfImprovementLoop({ ...v3Options(f, provider), cycles: 1 });
+    } finally {
+      if (before === undefined) delete process.env.ODYSSEUS_WORLD_LEDGER;
+      else process.env.ODYSSEUS_WORLD_LEDGER = before;
+    }
+
+    const dreamPrompt = provider.prompts[0] ?? '';
+    expect(dreamPrompt).toContain('Real usage — the world asked, most recent last (1 served, 1 reacted, 0 well received)');
+    expect(dreamPrompt).toContain('[BAD] "add a README" → failure, 40 iterations');
   }, 60_000);
 });
 

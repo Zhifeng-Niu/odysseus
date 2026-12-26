@@ -4,6 +4,8 @@ import { runTaskSuite, type TaskCase, type TaskSuiteSummary } from './task-suite
 import { BASELINE_TASKS } from './baseline-tasks.js';
 import { AUTHORED_TASKS_DIR, authoredTaskPath, loadAuthoredTasks, taskFromData } from './authored-tasks.js';
 import { runProbes, type ProbeResult } from './probes.js';
+import { readTurns, worldLedgerPath } from '../world/ledger.js';
+import { worldReading, type WorldReading } from '../world/measure.js';
 
 /** Everything a measurement knows: the score and what moved it. */
 export interface FitnessMeasurement {
@@ -18,6 +20,19 @@ export interface FitnessMeasurement {
   /** Ids of the self-authored tasks that were loaded, so callers can split the summary. */
   authoredIds: readonly string[];
   probeResults?: readonly ProbeResult[];
+  /** How the world reacted to real usage of late; null until it has spoken. */
+  world?: WorldReading | null;
+}
+
+/**
+ * The world's recent verdict, read from the ledger the environment names
+ * (ODYSSEUS_WORLD_LEDGER). Without a ledger the dimension is unmeasured, not
+ * zero: a loop that has not been used yet is not judged on use.
+ */
+export async function readWorldReading(env: NodeJS.ProcessEnv = process.env): Promise<WorldReading | null> {
+  const path = worldLedgerPath(env);
+  if (path === null) return null;
+  return worldReading(await readTurns(path));
 }
 
 /**
@@ -34,6 +49,7 @@ export async function measureFull(cwd: string, criterion?: Criterion): Promise<F
   const humanSucceeded = summary.results.filter((r) => r.passed && humanIds.has(r.id)).length;
   const authoredSucceeded = summary.results.filter((r) => r.passed && authoredIds.includes(r.id)).length;
   let probeResults: readonly ProbeResult[] = [];
+  const world = await readWorldReading();
   const report = await measureFitness({
     runScriptedSuite: async () => ({
       total: summary.total,
@@ -48,8 +64,9 @@ export async function measureFull(cwd: string, criterion?: Criterion): Promise<F
       probeResults = probeReport.results;
       return probeReport;
     },
+    readWorldRate: async () => world?.rate ?? null,
   }, judged);
-  return { ...report, summary, authoredIds, probeResults };
+  return { ...report, world, summary, authoredIds, probeResults };
 }
 
 /** Runs one task by id (baseline or authored) — the pre-check and post-check of a direction. */
@@ -83,11 +100,14 @@ export function formatMeasurement(
   const { summary } = measurement;
   const failing = summary.results.filter((result) => !result.passed);
   const failingProbes = (measurement.probeResults ?? []).filter((result) => !result.passed);
+  const world = measurement.world
+    ? `world ${measurement.world.positive}/${measurement.world.rated} (${measurement.world.rate.toFixed(3)})`
+    : 'world unmeasured';
   const lines = [
     `fitness ${measurement.score.toFixed(3)}  ` +
       `human ${summary.succeeded - measurement.authoredSucceeded}/${summary.total - measurement.authoredIds.length} ` +
       `(${measurement.humanSuccessRate.toFixed(3)})  authored ${measurement.authoredSucceeded}/${measurement.authoredIds.length}  ` +
-      `unit ${measurement.unitPassed ? 'green' : 'red'}  probes ${measurement.probeSuccessRate.toFixed(3)}`,
+      `unit ${measurement.unitPassed ? 'green' : 'red'}  probes ${measurement.probeSuccessRate.toFixed(3)}  ${world}`,
     ...failing.map((result) => `FAIL ${result.id}: ${excerpt(result.reason)}`),
     ...failingProbes.map((result) => `FAIL probe ${result.id}: ${excerpt(result.reason)}`),
   ];
