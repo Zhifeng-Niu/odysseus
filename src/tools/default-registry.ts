@@ -9,6 +9,8 @@ import { TreeTool } from './tree.js';
 import { NoteTool } from './note.js';
 import { TaskLintTool } from './task-lint.js';
 import { UndoEditTool } from './undo.js';
+import { TypecheckTool } from './typecheck.js';
+import { FitnessTool } from './fitness.js';
 import { gateToolCall } from '../agent/budget.js';
 import { setBeforeToolCallHook } from './registry.js';
 
@@ -30,5 +32,7 @@ export function createDefaultRegistry(): ToolRegistry {
   registry.register(new NoteTool());
   registry.register(new TaskLintTool());
   registry.register(new UndoEditTool());
+  registry.register(new TypecheckTool());
+  registry.register(new FitnessTool());
   return registry;
 }

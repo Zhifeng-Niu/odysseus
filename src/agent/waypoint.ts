@@ -174,6 +174,13 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
     }
     if (toolCalls.length === 0) {
       const text = completion.content.trim();
+      // An empty reply carries neither tool calls nor an answer: treat it as a
+      // silent turn (e.g. a scripted provider's empty content step) and move on
+      // to the next iteration rather than reading it as a giving-up summary.
+      // The iteration cap still bounds a provider that loops on empty replies.
+      if (!text) {
+        continue;
+      }
       // An explicit STOP is the honest way out: take it at once, blocker and all.
       if (STOP_PATTERN.test(text)) return finish('abandoned', text, text);
       if (isDone(text)) return finish('success', text);
