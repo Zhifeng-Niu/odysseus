@@ -1,0 +1,100 @@
+{
+  "id": "authoring-validate-before-done",
+  "direction": "authoring-validate-before-done",
+  "goal": "Before answering DONE in an authoring run, run the harness's own authored-task validator on the pending task file, surface its verdict in the trace, and repair in-run until it passes: a draft whose acceptance is hollow (a toolResults entry with no outputContains/outputExcludes) must be caught by a validate-task call, not by post-hoc rejection after the run terminates.",
+  "capability": "validate-task: an in-run tool that runs the harness's own validateAuthoredTask (src/propose/authoring.ts) on a pending authored-task file path and returns its verdict — 'valid', or 'is invalid: <problems>' including the hollow-acceptance and expected-exactly-one-new-task-file checks — so the authoring run sees before DONE the same verdict recordAuthoring applies after it ends",
+  "files": [
+    {
+      "path": "src/measure/authored/hollow-toolresults-draft.task.json",
+      "content": "{\"id\":\"hollow-toolresults-draft\",\"direction\":\"handoff-resume-intake\",\"goal\":\"Read a handoff note and resume the intake it describes.\",\"capability\":\"handoff-intake: a resume tool that reads the previous run's handoff note\",\"steps\":[{\"toolCalls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"file-read\",\"arguments\":\"{\\\"path\\\":\\\".odysseus/handoff.md\\\"}\"}}]},{\"content\":\"DONE\"}],\"acceptance\":{\"artifacts\":[],\"toolResults\":[{\"callId\":\"c9\",\"ok\":true}]}}\n"
+    }
+  ],
+  "steps": [
+    {
+      "toolCalls": [
+        {
+          "id": "v1",
+          "type": "function",
+          "function": {
+            "name": "validate-task",
+            "arguments": "{\"path\":\"src/measure/authored/hollow-toolresults-draft.task.json\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "The validator says the draft is hollow: its only acceptance is a toolResults entry {callId: c9, ok: true} with no outputContains/outputExcludes, so it checks no content. Replacing it with an artifact check on the file the intake writes, then re-validating before DONE."
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "e1",
+          "type": "function",
+          "function": {
+            "name": "file-write",
+            "arguments": "{\"path\":\"src/measure/authored/hollow-toolresults-draft.task.json\",\"content\":\"{\\\"id\\\":\\\"hollow-toolresults-draft\\\",\\\"direction\\\":\\\"handoff-resume-intake\\\",\\\"goal\\\":\\\"Read a handoff note and resume the intake it describes.\\\",\\\"capability\\\":\\\"handoff-intake: a resume tool that reads the previous run's handoff note\\\",\\\"steps\\\":[{\\\"toolCalls\\\":[{\\\"id\\\":\\\"c1\\\",\\\"type\\\":\\\"function\\\",\\\"function\\\":{\\\"name\\\":\\\"file-read\\\",\\\"arguments\\\":\\\"{\\\\\\\"path\\\\\\\":\\\\\\\".odysseus/handoff.md\\\\\\\"}\\\"}}]},{\\\"content\\\":\\\"DONE\\\"}],\\\"acceptance\\\":{\\\"artifacts\\\":[{\\\"path\\\":\\\".odysseus/intake-resumed.md\\\",\\\"contains\\\":\\\"resumed intake\\\"}]}}\\n\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "v2",
+          "type": "function",
+          "function": {
+            "name": "validate-task",
+            "arguments": "{\"path\":\"src/measure/authored/hollow-toolresults-draft.task.json\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "Second validation passes. Recording both verdicts so the trace shows the repair was validator-driven, then DONE."
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "n1",
+          "type": "function",
+          "function": {
+            "name": "note",
+            "arguments": "{\"text\": \"validate-task before DONE: first verdict on hollow-toolresults-draft.task.json = is invalid: toolResults acceptance for undefined is hollow: it must check content (outputContains or outputExcludes); repaired to artifact .odysseus/intake-resumed.md contains 'resumed intake'; second verdict = valid\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": "src/measure/authored/hollow-toolresults-draft.task.json",
+        "contains": "\"contains\":\"resumed intake\""
+      },
+      {
+        "path": "src/measure/authored/hollow-toolresults-draft.task.json",
+        "excludes": "toolResults"
+      },
+      {
+        "path": ".odysseus/notes.jsonl",
+        "contains": "first verdict on hollow-toolresults-draft.task.json = is invalid: toolResults acceptance for undefined is hollow"
+      },
+      {
+        "path": ".odysseus/notes.jsonl",
+        "contains": "second verdict = valid"
+      }
+    ],
+    "toolResults": [
+      {
+        "tool": "validate-task",
+        "outputContains": [
+          "is invalid",
+          "hollow"
+        ]
+      }
+    ]
+  }
+}
