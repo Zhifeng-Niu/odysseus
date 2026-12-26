@@ -216,7 +216,9 @@ function toToolCall(raw: unknown): ToolCall | null {
  * link to the shared install. Task files land after (win on conflicts).
  */
 export function copyHarnessSupport(repoCwd: string, seedRoot: string): string[] {
-  const copied: string[] = [];  for (const name of ['package.json', 'tsconfig.json']) {
+  const copied: string[] = [];  for (const name of ['package.json', 'tsconfig.json', 'vitest.config.ts']) {
+    // vitest.config.ts travels too: it caps the worker pool, and a sandbox
+    // step that runs the whole suite otherwise opens one worker per core.
     const source = join(repoCwd, name);
     if (existsSync(source) && statSync(source).isFile()) {
       copyFileSync(source, join(seedRoot, name));
