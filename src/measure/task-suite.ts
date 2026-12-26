@@ -43,7 +43,17 @@ export interface TaskSuiteSummary {
 
 export interface TaskSuiteOptions {
   registry?: () => ToolRegistry;
+  /** How long one task may take to measure; a task that overruns it fails. */
+  timeBudgetMs?: number;
 }
+
+/**
+ * One task gets five minutes of measurement. Seen live: an authored task
+ * nested a full fitness measurement inside its sandbox, and one measurement
+ * of the suite took two hours and timed out the loop. A task too expensive
+ * to judge is not a gain.
+ */
+export const TASK_TIME_BUDGET_MS = 5 * 60_000;
 
 const READ_ONLY_LAYERS: readonly VerifyLayer[] = ['syntax', 'tests', 'artifact'];
 
@@ -80,13 +90,27 @@ async function runCase(task: TaskCase, options: TaskSuiteOptions): Promise<TaskR
       },
       flush: async () => undefined,
     };
-    const run = await runWaypoint({
-      cwd: root,
-      goal: task.goal,
-      provider: new ScriptedProvider(task.steps()),
-      registry: options.registry?.() ?? createDefaultRegistry(),
-      trace,
-    });
+    const run = await withinTimeBudget(
+      () =>
+        runWaypoint({
+          cwd: root,
+          goal: task.goal,
+          provider: new ScriptedProvider(task.steps()),
+          registry: options.registry?.() ?? createDefaultRegistry(),
+          trace,
+        }),
+      options.timeBudgetMs ?? TASK_TIME_BUDGET_MS
+    );
+    if (run === null) {
+      return {
+        id: task.id,
+        passed: false,
+        outcome: 'failure',
+        verified: false,
+        iterations: 0,
+        reason: `task time budget exceeded (${Math.round((options.timeBudgetMs ?? TASK_TIME_BUDGET_MS) / 60_000)} min)`,
+      };
+    }
     // A case accepted on artifacts expects a diff. A case accepted on tool
     // results alone is read-only work: the tool call itself is the progress.
     const expectsDiff = (task.acceptance.artifacts?.length ?? 0) > 0;
@@ -146,4 +170,17 @@ function checkToolResults(
 
 function excerpt(text: string): string {
   return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+}
+
+/** Races a task against its budget; null when the budget ran out first. The run itself is not cancellable — its temp repo is removed by the caller, which ends it soon after. */
+async function withinTimeBudget<T>(run: () => Promise<T>, budgetMs: number): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), budgetMs);
+  });
+  try {
+    return await Promise.race([run(), timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

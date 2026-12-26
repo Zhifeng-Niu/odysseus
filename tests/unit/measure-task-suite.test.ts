@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { runTaskSuite, type TaskCase } from '../../src/measure/task-suite.js';
+import { runTaskSuite, TASK_TIME_BUDGET_MS, type TaskCase } from '../../src/measure/task-suite.js';
 import {
   BASELINE_TASKS,
   EXPECTED_GAP_IDS,
@@ -168,5 +168,33 @@ describe('BASELINE_TASKS', () => {
       tool: 'file-read',
       outputExcludes: expect.arrayContaining(['line0']),
     });
+  });
+});
+
+describe('the time budget of one task', () => {
+  it('fails a task that overruns its budget instead of letting it eat the whole measurement', async () => {
+    // Seen live: an authored task nested a full fitness measurement inside
+    // its sandbox; one measurement took two hours and timed out the loop.
+    const started = Date.now();
+    const summary = await runTaskSuite(
+      [
+        {
+          id: 'slow',
+          goal: 'take too long',
+          steps: () => [callTool('bash', { command: 'sleep 3' }), done()],
+          acceptance: { toolResults: [{ tool: 'bash', outputContains: ['never'] }] },
+        },
+      ],
+      { timeBudgetMs: 300 }
+    );
+
+    expect(Date.now() - started).toBeLessThan(2500);
+    expect(summary.succeeded).toBe(0);
+    expect(summary.results[0]).toMatchObject({ id: 'slow', passed: false, verified: false });
+    expect(summary.results[0]?.reason).toMatch(/time budget exceeded/);
+  });
+
+  it('gives a task five minutes by default', () => {
+    expect(TASK_TIME_BUDGET_MS).toBe(5 * 60_000);
   });
 });
