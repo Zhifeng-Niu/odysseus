@@ -1,0 +1,63 @@
+{
+  "id": "bash-output-bounded-echo",
+  "direction": "bash-output-bounded-echo",
+  "goal": "Demonstrate the bash tool building its own bounded command echo: cat the seeded report.txt with no hand-rolled \"| tail\", confirm the recorded bash result keeps the head line, the decisive final verdict line and an explicit trim marker, then save that verdict to verdict.txt.",
+  "capability": "bash bounds its own recorded output by construction — head plus tail within the elision threshold plus an explicit \"[... N chars trimmed ...]\" marker (today: output under the 20k head cap is echoed in full, with no tail-preserving trim marker).",
+  "files": [
+    {
+      "path": "report.txt",
+      "content": "BEGIN REPORT batch-77\nrow-0001 checkpoint ok latency=11ms queue=01\nrow-0002 checkpoint ok latency=12ms queue=02\nrow-0003 checkpoint ok latency=13ms queue=03\nrow-0004 checkpoint ok latency=14ms queue=04\nrow-0005 checkpoint ok latency=15ms queue=00\nrow-0006 checkpoint ok latency=16ms queue=01\nrow-0007 checkpoint ok latency=10ms queue=02\nrow-0008 checkpoint ok latency=11ms queue=03\nrow-0009 checkpoint ok latency=12ms queue=04\nrow-0010 checkpoint ok latency=13ms queue=00\nrow-0011 checkpoint ok latency=14ms queue=01\nrow-0012 checkpoint ok latency=15ms queue=02\nrow-0013 checkpoint ok latency=16ms queue=03\nrow-0014 checkpoint ok latency=10ms queue=04\nrow-0015 checkpoint ok latency=11ms queue=00\nrow-0016 checkpoint ok latency=12ms queue=01\nrow-0017 checkpoint ok latency=13ms queue=02\nrow-0018 checkpoint ok latency=14ms queue=03\nrow-0019 checkpoint ok latency=15ms queue=04\nrow-0020 checkpoint ok latency=16ms queue=00\nrow-0021 checkpoint ok latency=10ms queue=01\nrow-0022 checkpoint ok latency=11ms queue=02\nrow-0023 checkpoint ok latency=12ms queue=03\nrow-0024 checkpoint ok latency=13ms queue=04\nrow-0025 checkpoint ok latency=14ms queue=00\nrow-0026 checkpoint ok latency=15ms queue=01\nrow-0027 checkpoint ok latency=16ms queue=02\nrow-0028 checkpoint ok latency=10ms queue=03\nrow-0029 checkpoint ok latency=11ms queue=04\nrow-0030 checkpoint ok latency=12ms queue=00\nrow-0031 checkpoint ok latency=13ms queue=01\nrow-0032 checkpoint ok latency=14ms queue=02\nrow-0033 checkpoint ok latency=15ms queue=03\nrow-0034 checkpoint ok latency=16ms queue=04\nrow-0035 checkpoint ok latency=10ms queue=00\nrow-0036 checkpoint ok latency=11ms queue=01\nrow-0037 checkpoint ok latency=12ms queue=02\nrow-0038 checkpoint ok latency=13ms queue=03\nrow-0039 checkpoint ok latency=14ms queue=04\nrow-0040 checkpoint ok latency=15ms queue=00\nrow-0041 checkpoint ok latency=16ms queue=01\nrow-0042 checkpoint ok latency=10ms queue=02\nrow-0043 checkpoint ok latency=11ms queue=03\nrow-0044 checkpoint ok latency=12ms queue=04\nrow-0045 checkpoint ok latency=13ms queue=00\nrow-0046 checkpoint ok latency=14ms queue=01\nrow-0047 checkpoint ok latency=15ms queue=02\nrow-0048 checkpoint ok latency=16ms queue=03\nrow-0049 checkpoint ok latency=10ms queue=04\nrow-0050 checkpoint ok latency=11ms queue=00\nrow-0051 checkpoint ok latency=12ms queue=01\nrow-0052 checkpoint ok latency=13ms queue=02\nrow-0053 checkpoint ok latency=14ms queue=03\nrow-0054 checkpoint ok latency=15ms queue=04\nrow-0055 checkpoint ok latency=16ms queue=00\nrow-0056 checkpoint ok latency=10ms queue=01\nrow-0057 checkpoint ok latency=11ms queue=02\nrow-0058 checkpoint ok latency=12ms queue=03\nrow-0059 checkpoint ok latency=13ms queue=04\nrow-0060 checkpoint ok latency=14ms queue=00\nrow-0061 checkpoint ok latency=15ms queue=01\nrow-0062 checkpoint ok latency=16ms queue=02\nrow-0063 checkpoint ok latency=10ms queue=03\nrow-0064 checkpoint ok latency=11ms queue=04\nrow-0065 checkpoint ok latency=12ms queue=00\nrow-0066 checkpoint ok latency=13ms queue=01\nrow-0067 checkpoint ok latency=14ms queue=02\nrow-0068 checkpoint ok latency=15ms queue=03\nrow-0069 checkpoint ok latency=16ms queue=04\nrow-0070 checkpoint ok latency=10ms queue=00\nrow-0071 checkpoint ok latency=11ms queue=01\nrow-0072 checkpoint ok latency=12ms queue=02\nrow-0073 checkpoint ok latency=13ms queue=03\nrow-0074 checkpoint ok latency=14ms queue=04\nrow-0075 checkpoint ok latency=15ms queue=00\nrow-0076 checkpoint ok latency=16ms queue=01\nrow-0077 checkpoint ok latency=10ms queue=02\nrow-0078 checkpoint ok latency=11ms queue=03\nrow-0079 checkpoint ok latency=12ms queue=04\nrow-0080 checkpoint ok latency=13ms queue=00\nrow-0081 checkpoint ok latency=14ms queue=01\nrow-0082 checkpoint ok latency=15ms queue=02\nrow-0083 checkpoint ok latency=16ms queue=03\nrow-0084 checkpoint ok latency=10ms queue=04\nrow-0085 checkpoint ok latency=11ms queue=00\nrow-0086 checkpoint ok latency=12ms queue=01\nrow-0087 checkpoint ok latency=13ms queue=02\nrow-0088 checkpoint ok latency=14ms queue=03\nrow-0089 checkpoint ok latency=15ms queue=04\nrow-0090 checkpoint ok latency=16ms queue=00\nrow-0091 checkpoint ok latency=10ms queue=01\nrow-0092 checkpoint ok latency=11ms queue=02\nrow-0093 checkpoint ok latency=12ms queue=03\nrow-0094 checkpoint ok latency=13ms queue=04\nrow-0095 checkpoint ok latency=14ms queue=00\nrow-0096 checkpoint ok latency=15ms queue=01\nrow-0097 checkpoint ok latency=16ms queue=02\nrow-0098 checkpoint ok latency=10ms queue=03\nrow-0099 checkpoint ok latency=11ms queue=04\nrow-0100 checkpoint ok latency=12ms queue=00\nrow-0101 checkpoint ok latency=13ms queue=01\nrow-0102 checkpoint ok latency=14ms queue=02\nrow-0103 checkpoint ok latency=15ms queue=03\nrow-0104 checkpoint ok latency=16ms queue=04\nrow-0105 checkpoint ok latency=10ms queue=00\nrow-0106 checkpoint ok latency=11ms queue=01\nrow-0107 checkpoint ok latency=12ms queue=02\nrow-0108 checkpoint ok latency=13ms queue=03\nrow-0109 checkpoint ok latency=14ms queue=04\nrow-0110 checkpoint ok latency=15ms queue=00\nrow-0111 checkpoint ok latency=16ms queue=01\nrow-0112 checkpoint ok latency=10ms queue=02\nrow-0113 checkpoint ok latency=11ms queue=03\nrow-0114 checkpoint ok latency=12ms queue=04\nrow-0115 checkpoint ok latency=13ms queue=00\nrow-0116 checkpoint ok latency=14ms queue=01\nrow-0117 checkpoint ok latency=15ms queue=02\nrow-0118 checkpoint ok latency=16ms queue=03\nrow-0119 checkpoint ok latency=10ms queue=04\nrow-0120 checkpoint ok latency=11ms queue=00\nrow-0121 checkpoint ok latency=12ms queue=01\nrow-0122 checkpoint ok latency=13ms queue=02\nrow-0123 checkpoint ok latency=14ms queue=03\nrow-0124 checkpoint ok latency=15ms queue=04\nrow-0125 checkpoint ok latency=16ms queue=00\nrow-0126 checkpoint ok latency=10ms queue=01\nrow-0127 checkpoint ok latency=11ms queue=02\nrow-0128 checkpoint ok latency=12ms queue=03\nrow-0129 checkpoint ok latency=13ms queue=04\nrow-0130 checkpoint ok latency=14ms queue=00\nrow-0131 checkpoint ok latency=15ms queue=01\nrow-0132 checkpoint ok latency=16ms queue=02\nrow-0133 checkpoint ok latency=10ms queue=03\nrow-0134 checkpoint ok latency=11ms queue=04\nrow-0135 checkpoint ok latency=12ms queue=00\nrow-0136 checkpoint ok latency=13ms queue=01\nrow-0137 checkpoint ok latency=14ms queue=02\nrow-0138 checkpoint ok latency=15ms queue=03\nrow-0139 checkpoint ok latency=16ms queue=04\nrow-0140 checkpoint ok latency=10ms queue=00\nVERDICT: ship-it-42\n"
+    },
+    {
+      "path": "verdict.txt",
+      "content": "PENDING\n"
+    }
+  ],
+  "steps": [
+    {
+      "toolCalls": [
+        {
+          "id": "c1",
+          "type": "function",
+          "function": {
+            "name": "bash",
+            "arguments": "{\"command\":\"cat report.txt\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "c2",
+          "type": "function",
+          "function": {
+            "name": "file-write",
+            "arguments": "{\"path\":\"verdict.txt\",\"content\":\"VERDICT: ship-it-42\\n\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": "verdict.txt",
+        "contains": "VERDICT: ship-it-42"
+      }
+    ],
+    "toolResults": [
+      {
+        "toolCallId": "c1",
+        "outputContains": [
+          "BEGIN REPORT",
+          "chars trimmed",
+          "VERDICT: ship-it-42"
+        ]
+      }
+    ]
+  }
+}
