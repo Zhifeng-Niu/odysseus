@@ -40,6 +40,8 @@ export interface WaypointRun {
 
 /** A real coding waypoint explores, implements, tests and verifies; 60 cut GLM off mid-finish. */
 export const DEFAULT_MAX_ITERATIONS = 100;
+
+const BARE_DONE = /^\s*DONE\s*$/i;
 const DEFAULT_MISSION = 'improve the codebase you are working in';
 const CHECKPOINT_LABEL_MAX = 40;
 const STOP_PATTERN = /^\s*STOP\b/;
@@ -79,6 +81,8 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
   let iterations = 0;
   let doneNudged = false;
   let closingCallUsed = false;
+  /** The last thing the model actually said: the answer when DONE comes in a turn of its own. */
+  let lastAnswer = '';
   // Exploration budget (chain.json act.exploration.maxBeforeFirstWrite):
   // every dispatched call counts until the first mutating one lands.
   const explorationCap = options.explorationCap ?? loadExplorationCap();
@@ -183,7 +187,12 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
       }
       // An explicit STOP is the honest way out: take it at once, blocker and all.
       if (STOP_PATTERN.test(text)) return finish('abandoned', text, text);
-      if (isDone(text)) return finish('success', text);
+      if (isDone(text)) {
+        // Seen live: the answer in one turn, a bare DONE in the next — the
+        // world was shown "(no reply)". A bare DONE hands back the answer.
+        return finish('success', BARE_DONE.test(text) ? lastAnswer : text);
+      }
+      lastAnswer = text;
       // No DONE: a capable model often writes a summary instead of the bare
       // signal. Ask once before believing it gave up (the closing call is
       // already that question).

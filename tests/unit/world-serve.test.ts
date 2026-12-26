@@ -55,6 +55,22 @@ describe('serveTurn', () => {
     expect(turn.outcome).toBe('success');
   });
 
+  it("keeps the answer when the model says DONE in a turn of its own — seen live, the world was shown '(no reply)'", async () => {
+    const cwd = workdir();
+    const scratch = mkdtempSync(join(tmpdir(), 'odysseus-serve-'));
+    dirs.push(scratch);
+    const provider = new ScriptedProvider([
+      callTool('file-write', { path: 'README.md', content: '# hi\n' }),
+      reply('Wrote README.md with a title. Check the name.'),
+      reply('DONE'),
+    ]);
+
+    const turn = await serveTurn({ cwd, request: 'add a README', session: 's1', provider, registry: registry(), ledger: join(scratch, 'turns.jsonl') });
+
+    expect(turn.outcome).toBe('success');
+    expect(turn.reply).toBe('Wrote README.md with a title. Check the name.');
+  });
+
   it('tells the agent it works for someone, and nothing about acceptance', () => {
     expect(SERVE_MISSION).toMatch(/their own directory/);
     expect(SERVE_MISSION).not.toMatch(/acceptance|DONE/);

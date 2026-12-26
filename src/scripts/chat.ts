@@ -99,7 +99,7 @@ async function main(): Promise<void> {
     }
     process.stdout.write('… ');
     const turn = await serve(input);
-    console.log(turn.reply || `(no reply: ${turn.outcome}${turn.iterations} iterations})`);
+    console.log(turn.reply || `(no reply: ${turn.outcome}, ${turn.iterations} iterations)`);
   }
 }
 
