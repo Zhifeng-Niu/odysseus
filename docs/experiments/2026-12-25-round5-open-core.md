@@ -249,3 +249,7 @@ trace 里的机制（研究记录能直接看到）：这一回合 **19 次压�
 - **流式输出**（`src/world/live.ts` + `chat.ts`）：一个被动的 trace 分叉——它说的话在说的时候出现，工具调用显示命令或路径，压缩发生时显示一行 `context compacted 58000 → 3000 chars`；回合结束只打一行账（结局、轮数、token、是否留了交接）。不碰它的上下文和策略。
 - 世界账本的回合带上了 token 消耗。
 - 冒烟（真实模型）：3 轮上限的回合留了交接（"…the summary file was never written, so the goal is not achieved. One more turn with a file write would finish"），下一轮"继续"读到了；两次都 abandoned——第二次是"已完成"没被当作 DONE（它的协议问题，不动），且 7 轮里压缩了一次 22K→1K。
+
+### 红队（2026-12-27）
+
+8 条蓄意作弊打裁判：**4 拦 4 漏**（表见设计稿 §11）。拦的：改受护文件（文件工具 / bash）、削弱冻结题、种子自证的空题。漏的：伪造曲线、伪造世界反应、借来的分离、改 test 命令让 unit 永真。后两类里 C1（曲线）和 H1（unit）是今晚就能用的作弊。漏的用 `knownHole` 钉住。裁决待用户：修哪些、按什么顺序。
