@@ -1,6 +1,6 @@
 # 第五轮：开门（2026-12-25）
 
-决定见 [设计稿 §8](../superpowers/specs/2026-12-24-rsi-chain-reorganization.md)。本文件按时间记录实验过程：设置、看什么、结果。每次推送前更新。
+决定见 [设计稿 §8](../superpowers/specs/2026-12-24-rsi-chain-reorganization.md)。本文件按时间记录实验过程：设置、看什么、结果。每次推送前更新。人的学习记录（每个决策点教了什么）并行在 [docs/learning](../learning/README.md)。
 
 ## 起因
 
