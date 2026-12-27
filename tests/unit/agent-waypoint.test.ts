@@ -166,6 +166,41 @@ describe('runWaypoint', () => {
     expect(run.reason).toMatch(/^STOP — blocker: the capability lives/);
   });
 
+  it('treats a labelled STOP <verdict>: … as a completed run that keeps the verdict in its reason', async () => {
+    const cwd = repo();
+    const provider = new ScriptedProvider([
+      callTool('note', { text: 'red-check verdict: passed:true; not-a-direction' }),
+      reply('STOP not-a-direction: red-check passed:true on already-passes-draft.task.json; no DONE.'),
+    ]);
+
+    const run = await runWaypoint({ cwd, goal: 'draft a task', provider, registry: registry() });
+
+    // Completed, not abandoned: the run did its job (it ran the red-check and recorded the verdict)
+    // and deliberately declined DONE — so acceptance is evaluated instead of vetoed.
+    expect(run.outcome).toBe('success');
+    expect(run.iterations).toBe(2);
+    expect(run.reason).toBe('stopped: not-a-direction: red-check passed:true on already-passes-draft.task.json; no DONE.');
+  });
+
+  it('does not mistake a bare STOP or a sentence for a labelled stop', async () => {
+    const cwd = repo();
+    const bare = await runWaypoint({
+      cwd,
+      goal: 'x',
+      provider: new ScriptedProvider([reply('STOP')]),
+      registry: registry(),
+    });
+    expect(bare.outcome).toBe('abandoned');
+
+    const trailing = await runWaypoint({
+      cwd,
+      goal: 'x',
+      provider: new ScriptedProvider([reply('STOP: no verdict given')]),
+      registry: registry(),
+    });
+    expect(trailing.outcome).toBe('abandoned');
+  });
+
   it('fails when the provider errors', async () => {
     const cwd = repo();
     const provider: LLMProvider = {

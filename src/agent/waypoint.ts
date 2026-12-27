@@ -45,6 +45,11 @@ const BARE_DONE = /^\s*DONE\s*$/i;
 const DEFAULT_MISSION = 'improve the codebase you are working in';
 const CHECKPOINT_LABEL_MAX = 40;
 const STOP_PATTERN = /^\s*STOP\b/;
+// A labelled stop — `STOP <verdict>: <reason>` — is an intentional, structured end of run
+// (e.g. `STOP not-a-direction: red-check passed:true`). The run did its job and deliberately
+// declined DONE; it is graded like a completed run so acceptance is evaluated, with the
+// verdict kept in the reason. Bare `STOP` and `STOP — blocker: …` remain abandoned runs.
+export const STOP_VERDICT_PATTERN = /^\s*STOP\s+([a-z0-9][a-z0-9-]*)\s*:\s*(\S[\s\S]*)$/;
 const OUTPUT_LIMIT_NUDGE =
   'Your previous response was cut off by the output limit before it was finished. ' +
   'Continue exactly where you stopped, in smaller steps: at most one tool call per turn, and keep prose short.';
@@ -186,7 +191,11 @@ export async function runWaypoint(options: WaypointOptions): Promise<WaypointRun
         continue;
       }
       // An explicit STOP is the honest way out: take it at once, blocker and all.
-      if (STOP_PATTERN.test(text)) return finish('abandoned', text, text);
+      if (STOP_PATTERN.test(text)) {
+        const labelled = STOP_VERDICT_PATTERN.exec(text);
+        if (labelled) return finish('success', text, `stopped: ${labelled[1]}: ${labelled[2]}`);
+        return finish('abandoned', text, text);
+      }
       if (isDone(text)) {
         // Seen live: the answer in one turn, a bare DONE in the next — the
         // world was shown "(no reply)". A bare DONE hands back the answer.

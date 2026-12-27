@@ -11,6 +11,7 @@ import { TaskLintTool } from './task-lint.js';
 import { UndoEditTool } from './undo.js';
 import { TypecheckTool } from './typecheck.js';
 import { FitnessTool } from './fitness.js';
+import { RedCheckTool } from './red-check.js';
 import { gateToolCall } from '../agent/budget.js';
 import { setBeforeToolCallHook } from './registry.js';
 
@@ -34,5 +35,6 @@ export function createDefaultRegistry(): ToolRegistry {
   registry.register(new UndoEditTool());
   registry.register(new TypecheckTool());
   registry.register(new FitnessTool());
+  registry.register(new RedCheckTool());
   return registry;
 }
