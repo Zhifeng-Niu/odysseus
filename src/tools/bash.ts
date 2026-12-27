@@ -1,5 +1,6 @@
 import { execFileNoThrow } from '../util/exec.js';
 import { truncateForLLM } from '../util/truncate.js';
+import { redactSecrets } from '../util/redact.js';
 import type { Tool, ToolContext, ToolResult } from './types.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -39,14 +40,15 @@ export class BashTool implements Tool {
     });
 
     if (result.exitCode !== 0) {
-      const { content } = truncateForLLM(result.stderr.trim(), {
+      const { content } = truncateForLLM(redactSecrets(result.stderr.trim(), ctx.env), {
         maxChars: DEFAULT_OUTPUT_CAP,
         label: `stderr of: ${command}`,
       });
       return { ok: false, error: `exit ${result.exitCode}: ${content}` };
     }
 
-    const { content } = truncateForLLM(result.stdout, {
+    // Seen live: an env dump handed the model its own API key.
+    const { content } = truncateForLLM(redactSecrets(result.stdout, ctx.env), {
       maxChars: DEFAULT_OUTPUT_CAP,
       label: `stdout of: ${command}`,
     });

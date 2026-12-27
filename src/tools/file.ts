@@ -1,6 +1,7 @@
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { truncateForLLM } from '../util/truncate.js';
+import { redactSecrets } from '../util/redact.js';
 import { quarantineExternalContent } from '../util/quarantine.js';
 import { recordEdit } from './undo.js';
 import type { Tool, ToolContext, ToolResult } from './types.js';
@@ -125,7 +126,8 @@ export class FileReadTool implements Tool {
         sliced = lines.slice(offset, offset + limit);
         window = `lines ${offset}..${Math.min(offset + limit, lines.length)} of ${lines.length}`;
       }
-      const body = sliced.join('\n') + (trailingNewline && sliced.length > 0 ? '\n' : '');
+      // Secrets never reach the model, even from a file the agent may read.
+      const body = redactSecrets(sliced.join('\n') + (trailingNewline && sliced.length > 0 ? '\n' : ''), ctx.env);
       const { content } = truncateForLLM(body, {
         maxChars: DEFAULT_CHAR_CAP,
         from: tail !== undefined ? 'tail' : 'head',
