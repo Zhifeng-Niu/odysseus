@@ -29,11 +29,16 @@ function parseArgs(argv: readonly string[]): Args {
   const traces: { path: string; mode: RecordMode }[] = [];
   let words: string | undefined;
   let summary: string | undefined;
+  // --serving applies to every --trace, wherever it stands among them.
+  const mode: RecordMode = argv.includes('--serving') ? 'serving' : 'loop';
   for (let at = 0; at < argv.length; at += 1) {
     const arg = argv[at];
     const next = argv[at + 1];
     if (arg === '--ledger' && next !== undefined) ledgers.push(next);
-    if (arg === '--trace' && next !== undefined) traces.push({ path: next, mode: argv[at + 2] === '--serving' ? 'serving' : 'loop' });
+    if (arg === '--trace') {
+      // Every path up to the next flag — a glob expands to several.
+      for (let at2 = at + 1; at2 < argv.length && !argv[at2]!.startsWith('--'); at2 += 1) traces.push({ path: argv[at2]!, mode });
+    }
     if (arg === '--words' && next !== undefined) words = next;
     if (arg === '--summary' && next !== undefined) summary = next;
   }
