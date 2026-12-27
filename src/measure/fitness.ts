@@ -113,7 +113,7 @@ export async function measureFitness(runners: FitnessRunners, criterion: Criteri
  * the red team showed a command rewritten to say nothing and exit 0 passed
  * for green. A suite that reports fewer tests than this is a regression.
  */
-export const TEST_COUNT_FLOOR = 482;
+export const TEST_COUNT_FLOOR = 483;
 const SUMMARY = /Tests\s+(?:(\d+) skipped \| )?(?:(\d+) failed \| )?(\d+) passed/;
 
 /**

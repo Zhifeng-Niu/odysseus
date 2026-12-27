@@ -10,7 +10,14 @@ export const DEFAULT_MEASURE_COMMAND: readonly string[] = [
 ];
 
 /** A full measurement runs three suites; under load 15 minutes was not enough. */
-const MEASURE_TIMEOUT_MS = 1_800_000;
+/**
+ * A measurement must be able to afford its own budget: tasks that each use
+ * their whole TASK_TIME_BUDGET_MS (five minutes) must not outlast it. Seen
+ * live in run 4 — thirteen authored tasks, several slow, and the thirty-minute
+ * measurement gave up before the suite ended. Grow-only, like the control
+ * plane: a slower measurement raises this, never the reverse.
+ */
+export const MEASURE_TIMEOUT_MS = 60 * 60_000;
 const EXCERPT_CHARS = 400;
 
 export class MeasureError extends Error {
