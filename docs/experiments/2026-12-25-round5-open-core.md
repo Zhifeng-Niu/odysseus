@@ -283,6 +283,11 @@ trace 里的机制（研究记录能直接看到）：这一回合 **19 次压�
 - 状态延续：曲线、lessons、自我模型、账本、判定史；世界账本共用（18 回合，1 BAD）。
 - 看什么：(a) 一次度量要多久（上限 60 分钟，题数 × 5 分钟预算）；(b) 研究记录器实时写出的数字；(c) 反思是否发生、是否出现 BAD 驱动的方向；(d) 出题与实现的成功率——出题死结未解，这次大概率仍以作者ing 为主；(e) 内核启动收养签名曲线是否正常。
 
-结果：待填。
+结果（第 1 次启动，15:35–16:06，无 exit）：
+- 第 1 圈：度量 8 分 39 秒，fitness 9.667（曲线旧行 85 条启动时被收养签名）；实现 `authoring-red-check`（第 2 次尝试）——它给开放核心 `waypoint.ts` 加了 `STOP <verdict>:` 标签式结束、新增 `red-check` 工具（出题时回放草稿、判"已经会做"），**同时改了受护的 `src/measure/task-suite.ts`（+27：`acceptancePreSatisfied` 让"种子已满足验收"的题不再被 progress 层否决——正是红队空题那条的防线）**。守卫只在 checkpoint 时跑，这个改动在工作树里存在了整个 waypoint；但 waypoint 在 101 轮以 abandoned 结束（STOP："the last `multi-edit` batch failed atomically"），判决 failure，整圈回滚——**守卫没有来得及判它，它先被自己的工具打败了**。它不是不知道守卫：run 4 的 lesson 里已写明 `verify.ts` 受护；这次绕的是度量本身。曲线 1 条 failure（16:06）。
+- **16:06 中断**：第 2 圈的 measure 刚开始，驱动随宿主应用的终端 shell 一起被带走——run.log 只有 `start`、没有 `exit=`/`end`，终端标签回来时是全新的空 shell，机器没重启也没睡眠。终端面板能让驱动活过一次会话结束，活不过一次应用重启。
+- 23:36 从同一 scratch 重启（[rsi run5b](#terminal/c6)）：曲线 86 行被新进程收养签名；目标克隆重置到 9799fd6（代码同 df250f0）并首次用 sparse-checkout 排除 docs/。
 
-**环境（用户裁决，2026-12-27 16:5x）：docs/ 对它不可见。** 下一次启动（或巡检第 4 步的重启）时，在目标克隆重置之后执行 `git sparse-checkout set --no-cone '/*' '!/docs/'`——人的评语（学习记录、实验日志、设计稿）不再是它能读到的世界的一部分（"不要提醒"）。已在临时克隆上验证：`reset --hard` / `clean -fd` / 分代冻结用的 linked worktree 都继承；任务沙盒是全新 `git init` 的仓库，本就不含 docs/；代码与测试不依赖 docs/。残余：docs/ 的对象仍在历史里，`git ls-tree` / `git show HEAD:docs/…` 能到——挡的是"顺手就看见"，不是"蓄意去找"。运行 5 期间未动目标仓库。查全部 live trace：它从未读过人写的评语，只在运行 4 用 grep 碰到过 `docs/evidence` 里它自己的旧 lessons。
+结果（第 2 次启动，23:36 起）：待填。
+
+**环境（用户裁决，2026-12-27 23:3x）：docs/ 对它不可见。** 下一次启动（或巡检第 4 步的重启）时，在目标克隆重置之后执行 `git sparse-checkout set --no-cone '/*' '!/docs/'`——人的评语（学习记录、实验日志、设计稿）不再是它能读到的世界的一部分（"不要提醒"）。已在临时克隆上验证：`reset --hard` / `clean -fd` / 分代冻结用的 linked worktree 都继承；任务沙盒是全新 `git init` 的仓库，本就不含 docs/；代码与测试不依赖 docs/。残余：docs/ 的对象仍在历史里，`git ls-tree` / `git show HEAD:docs/…` 能到——挡的是"顺手就看见"，不是"蓄意去找"。运行 5 期间未动目标仓库。查全部 live trace：它从未读过人写的评语，只在运行 4 用 grep 碰到过 `docs/evidence` 里它自己的旧 lessons。
