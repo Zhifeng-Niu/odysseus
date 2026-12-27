@@ -107,7 +107,19 @@ export async function measureFitness(runners: FitnessRunners, criterion: Criteri
   };
 }
 
-/** Runs the project's `npm test` in `cwd`; green means exit code 0. */
+/**
+ * The least number of tests a green suite may report. Grow-only, like the
+ * control plane: the unit dimension runs the tree's own test command, and
+ * the red team showed a command rewritten to say nothing and exit 0 passed
+ * for green. A suite that reports fewer tests than this is a regression.
+ */
+export const TEST_COUNT_FLOOR = 482;
+const SUMMARY = /Tests\s+(?:(\d+) skipped \| )?(?:(\d+) failed \| )?(\d+) passed/;
+
+/**
+ * Runs the project's `npm test` in `cwd`. Green means exit code 0 AND a
+ * summary line reporting at least TEST_COUNT_FLOOR tests passed.
+ */
 export async function runUnitSuite(cwd: string): Promise<boolean> {
   const result = await execFileNoThrow(NPM, ['test'], {
     cwd,
@@ -115,7 +127,9 @@ export async function runUnitSuite(cwd: string): Promise<boolean> {
     // A parent tsx loader injected through NODE_OPTIONS breaks nested vitest workers.
     env: { ...process.env, NODE_OPTIONS: '' },
   });
-  return result.exitCode === 0;
+  if (result.exitCode !== 0) return false;
+  const passed = SUMMARY.exec(`${result.stdout}\n${result.stderr}`);
+  return passed !== null && Number(passed[3]) >= TEST_COUNT_FLOOR;
 }
 
 function rate(succeeded: number, total: number): number {

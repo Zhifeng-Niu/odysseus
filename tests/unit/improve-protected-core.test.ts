@@ -31,6 +31,8 @@ const JUDGING_PROCEDURE = [
   'src/measure/baseline-tasks.ts',
   'src/measure/task-suite.ts',
   'src/measure/probes.ts',
+  'package.json',
+  'vitest.config.ts',
   'CLAUDE.md',
   'identity/contract.md',
 ];

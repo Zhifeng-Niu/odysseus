@@ -115,7 +115,7 @@ async function main(): Promise<void> {
     if (input === ':quit') break;
     if (input === ':good' || input === ':bad') {
       const reaction = input === ':good' ? 'good' : 'bad';
-      const reacted = await reactToLastTurn(ledger, args.session, reaction);
+      const reacted = await reactToLastTurn(ledger, args.session, reaction, trace);
       console.log(reacted ? `recorded ${reaction} — "${reacted.request.slice(0, 60)}"` : 'nothing to react to');
       continue;
     }

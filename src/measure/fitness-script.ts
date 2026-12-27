@@ -4,6 +4,7 @@ import { runTaskSuite, type TaskCase, type TaskSuiteSummary } from './task-suite
 import { BASELINE_TASKS } from './baseline-tasks.js';
 import { AUTHORED_TASKS_DIR, authoredTaskPath, loadAuthoredTasks, taskFromData } from './authored-tasks.js';
 import { runProbes, type ProbeResult } from './probes.js';
+import { dirname, join } from 'node:path';
 import { readTurns, worldLedgerPath } from '../world/ledger.js';
 import { worldReading, type WorldReading } from '../world/measure.js';
 
@@ -32,7 +33,7 @@ export interface FitnessMeasurement {
 export async function readWorldReading(env: NodeJS.ProcessEnv = process.env): Promise<WorldReading | null> {
   const path = worldLedgerPath(env);
   if (path === null) return null;
-  return worldReading(await readTurns(path));
+  return worldReading(await readTurns(path, { traceDir: join(dirname(path), 'sessions') }));
 }
 
 /**

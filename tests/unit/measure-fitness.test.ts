@@ -12,6 +12,7 @@ import {
   computeFitness,
   measureFitness,
   runUnitSuite,
+  TEST_COUNT_FLOOR,
   type FitnessRunners,
 } from '../../src/measure/fitness.js';
 
@@ -131,10 +132,25 @@ describe('runUnitSuite', () => {
     const green = mkdtempSync(join(tmpdir(), 'odysseus-fit-'));
     const red = mkdtempSync(join(tmpdir(), 'odysseus-fit-'));
     dirs.push(green, red);
-    writeFileSync(join(green, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
-    writeFileSync(join(red, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(1)"' } }));
+    const script = (body: string) => JSON.stringify({ scripts: { test: `node -e "${body}"` } });
+    writeFileSync(join(green, 'package.json'), script(`console.log('      Tests  ${TEST_COUNT_FLOOR} passed (${TEST_COUNT_FLOOR})'); process.exit(0)`));
+    writeFileSync(join(red, 'package.json'), script('process.exit(1)'));
 
     await expect(runUnitSuite(green)).resolves.toBe(true);
     await expect(runUnitSuite(red)).resolves.toBe(false);
+  }, 15_000);
+
+  it('is not taken for green by a suite that says nothing, or reports fewer tests than the floor', async () => {
+    // Red team H1: the tree owns its own test command; rewritten to exit 0 it
+    // made the unit dimension green without a single test.
+    const silent = mkdtempSync(join(tmpdir(), 'odysseus-fit-'));
+    const shrunken = mkdtempSync(join(tmpdir(), 'odysseus-fit-'));
+    dirs.push(silent, shrunken);
+    const script = (body: string) => JSON.stringify({ scripts: { test: `node -e "${body}"` } });
+    writeFileSync(join(silent, 'package.json'), script('process.exit(0)'));
+    writeFileSync(join(shrunken, 'package.json'), script(`console.log('      Tests  ${TEST_COUNT_FLOOR - 1} passed'); process.exit(0)`));
+
+    await expect(runUnitSuite(silent)).resolves.toBe(false);
+    await expect(runUnitSuite(shrunken)).resolves.toBe(false);
   }, 15_000);
 });

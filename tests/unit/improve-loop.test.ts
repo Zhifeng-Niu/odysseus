@@ -7,12 +7,13 @@ import { runSelfImprovementLoop } from '../../src/improve/self-improve-loop.js';
 import { DEFAULT_CRITERION } from '../../src/measure/criterion.js';
 import { MeasureError, measureInRepo, runTaskInRepo } from '../../src/measure/measure-in-repo.js';
 import { measureFull } from '../../src/measure/fitness-script.js';
+import { TEST_COUNT_FLOOR } from '../../src/measure/fitness.js';
 import { createTraceRecorder } from '../../src/trace/recorder.js';
 import { readJsonl } from '../../src/trace/jsonl.js';
 import { loadLessons } from '../../src/propose/lessons.js';
 import { loadSelfModel } from '../../src/propose/self-model.js';
 import { readLedger } from '../../src/propose/authoring.js';
-import { appendTurn } from '../../src/world/ledger.js';
+import { appendTurn, reactToLastTurn } from '../../src/world/ledger.js';
 import { gitIn } from '../helpers/git-repo.js';
 import { ScriptedProvider, callTool, reply } from '../../src/llm/scripted.js';
 import { createDefaultRegistry } from '../../src/tools/default-registry.js';
@@ -189,7 +190,7 @@ describe('measureFull and runTaskInRepo on the real harness', () => {
     const repo = mkdtempSync(join(tmpdir(), 'odysseus-full-'));
     dirs.push(repo);
     mkdirSync(join(repo, 'src/measure/authored'), { recursive: true });
-    writeFileSync(join(repo, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ scripts: { test: `node -e "console.log('      Tests  ${TEST_COUNT_FLOOR} passed (${TEST_COUNT_FLOOR})'); process.exit(0)"` } }));
     writeFileSync(
       join(repo, 'src/measure/authored/easy-win.task.json'),
       JSON.stringify({
@@ -406,16 +407,23 @@ describe('runSelfImprovementLoop with seeded experience', () => {
     const f = directionFixture();
     const ledger = join(f.scratch, 'world.jsonl');
     const provider = new ScriptedProvider([reply(EMPTY_DREAM_JSON)]);
+    // The ledger is believed on the serving trace's word: the turn needs its waypoint, the reaction its event.
+    const trace = createTraceRecorder(join(f.scratch, 'sessions', 's.jsonl'));
+    trace.record({ type: 'waypoint-start', goal: 'add a README' });
+    trace.record({ type: 'waypoint-end', outcome: 'failure', iterations: 40 });
+    await trace.flush();
+    const endedAt = JSON.parse(readFileSync(join(f.scratch, 'sessions', 's.jsonl'), 'utf8').trim().split('\n')[1]!) as { ts: string };
     await appendTurn(ledger, {
-      ts: '2026-12-26T10:00:00.000Z',
+      ts: endedAt.ts,
       session: 's',
       cwd: '/',
       request: 'add a README',
       outcome: 'failure',
       iterations: 40,
       reply: 'ran out of iterations before writing',
-      reaction: 'bad',
     });
+    await reactToLastTurn(ledger, 's', 'bad', trace);
+    await trace.flush();
     const before = process.env.ODYSSEUS_WORLD_LEDGER;
     process.env.ODYSSEUS_WORLD_LEDGER = ledger;
     try {
@@ -718,9 +726,12 @@ const DREAM_WITH_CRITERION = JSON.stringify({
   ],
   weaknesses: [],
   uncertainties: [],
+  // A weight move that sharpens: the former self falls further behind under it (no gains
+  // pay nothing at weight 4) than under the current weights. A move that "separates" only
+  // because the tree improved in between is refused (the red team's borrowed separation).
   criterionProposals: [
-    { dimension: 'unit', weight: 1, reason: 'the unit suite has been green throughout', evidence: 'curve: unitPassed true on every entry' },
-    { dimension: 'probes', weight: 2, reason: 'probes catch what the unit suite misses', evidence: 'probe failures reverted two cycles' },
+    { dimension: 'authored', weight: 4, reason: 'self-authored gains are where the former self falls behind', evidence: 'curve: authored gains separate now from the former self' },
+    { dimension: 'unit', weight: 1, reason: 'the unit suite has been green throughout', evidence: 'curve' },
   ],
 });
 
@@ -743,11 +754,13 @@ describe('the slow loop', () => {
 
     const history = (await readJsonl(join(f.scratch, 'criterion-history.jsonl'))) as Array<Record<string, unknown>>;
     expect(history.map((entry) => entry.status)).toEqual(['proposed', 'applied']);
-    // One gain pays 3 × 1/3 on top of 4 + 1 + 2 under the proposed weights.
-    expect(history[1]?.separation).toMatchObject({ now: 8, former: 7 });
+    // Under the move the one gain pays 4 × 1/3 on top of 4 + 1 + 1; the former self, with none, 4 + 1 + 1.
+    expect(history[1]?.separation?.former).toBe(6);
+    expect(history[1]?.separation?.now).toBeCloseTo(4 + 4 / 3 + 2, 6);
+    expect(history[1]?.separation!.now - history[1]?.separation!.former).toBeGreaterThan(1);
     const criterion = JSON.parse(readFileSync(join(f.cwd, 'src/measure/criterion.json'), 'utf8'));
     expect(criterion.generation).toBe(DEFAULT_CRITERION.generation + 1);
-    expect(criterion.dimensions.find((d: { name: string }) => d.name === 'unit').weight).toBe(1);
+    expect(criterion.dimensions.find((d: { name: string }) => d.name === 'authored')?.weight).toBe(4);
     expect(gitIn(f.cwd, 'log', '--pretty=%s')).toContain(`criterion: generation ${DEFAULT_CRITERION.generation + 1}`);
     expect(gitIn(f.cwd, 'status', '--porcelain').trim()).toBe('');
     expect(result.criterionGenerations).toBe(DEFAULT_CRITERION.generation + 1);
@@ -760,8 +773,27 @@ describe('the slow loop', () => {
     writeFileSync(join(f.cwd, 'fitness.mjs'), flat);
     gitIn(f.cwd, 'add', '-A');
     gitIn(f.cwd, 'commit', '-q', '-m', 'flat fitness');
+    // A direction keeps the loop busy while the proposal waits out its confirmation.
+    const flatDream = JSON.stringify({
+      directions: [
+        {
+          id: 'repo-map',
+          aspiration: 'one-call repository map',
+          rationale: 'exploration dominates every waypoint',
+          evidence: 'wp1: 2 exploration calls before the first write',
+          expectedDimension: 'iterations',
+          taskHint: 'Given a nested repo, one call lists the module tree into MAP.md',
+        },
+      ],
+      weaknesses: [],
+      uncertainties: [],
+      criterionProposals: [
+        { dimension: 'unit', weight: 1, reason: 'green throughout', evidence: 'curve' },
+        { dimension: 'probes', weight: 2, reason: 'probes catch more', evidence: 'curve' },
+      ],
+    });
     const provider = new ScriptedProvider([
-      reply(DREAM_WITH_CRITERION),
+      reply(flatDream),
       callTool('file-write', { path: 'src/measure/authored/repo-map.task.json', content: REPO_MAP_TASK }),
       reply('DONE'),
       reply(EMPTY_DREAM_JSON),

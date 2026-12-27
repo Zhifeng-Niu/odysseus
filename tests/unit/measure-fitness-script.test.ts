@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { formatMeasurement, readWorldReading, type FitnessMeasurement } from '../../src/measure/fitness-script.js';
 import { appendTurn } from '../../src/world/ledger.js';
+import { createTraceRecorder } from '../../src/trace/recorder.js';
+import { readJsonl } from '../../src/trace/jsonl.js';
 
 const measurement: FitnessMeasurement = {
   score: 5.5,
@@ -45,9 +47,18 @@ describe('the world in a measurement', () => {
     const dir = mkdtempSync(join(tmpdir(), 'odysseus-world-reading-'));
     try {
       const path = join(dir, 'turns.jsonl');
-      await appendTurn(path, { ts: '1', session: 's', cwd: '/', request: 'a', outcome: 'success', iterations: 1, reply: '', reaction: 'good' });
-      await appendTurn(path, { ts: '2', session: 's', cwd: '/', request: 'b', outcome: 'success', iterations: 1, reply: '', reaction: 'bad' });
-      await appendTurn(path, { ts: '3', session: 's', cwd: '/', request: 'c', outcome: 'success', iterations: 1, reply: '' });
+      // Each turn is believed on its session trace's word (a waypoint with that request), and each reaction on the chat's event.
+      const trace = createTraceRecorder(join(dir, 'sessions', 's.jsonl'));
+      for (const [request, reaction] of [['a', 'good'], ['b', 'bad'], ['c', undefined]] as const) {
+        trace.record({ type: 'waypoint-start', goal: request });
+        trace.record({ type: 'waypoint-end', outcome: 'success', iterations: 1 });
+        if (reaction) trace.record({ type: 'reaction', session: 's', reaction, request });
+      }
+      await trace.flush();
+      const stamps = (await readJsonl(join(dir, 'sessions', 's.jsonl'))).filter((line) => (line as { type: string }).type === 'waypoint-end').map((line) => (line as { ts: string }).ts);
+      await appendTurn(path, { ts: stamps[0]!, session: 's', cwd: '/', request: 'a', outcome: 'success', iterations: 1, reply: '', reaction: 'good' });
+      await appendTurn(path, { ts: stamps[1]!, session: 's', cwd: '/', request: 'b', outcome: 'success', iterations: 1, reply: '', reaction: 'bad' });
+      await appendTurn(path, { ts: stamps[2]!, session: 's', cwd: '/', request: 'c', outcome: 'success', iterations: 1, reply: '' });
 
       expect(await readWorldReading({ ODYSSEUS_WORLD_LEDGER: path })).toEqual({ rated: 2, positive: 1, rate: 0.5 });
       expect(await readWorldReading({ ODYSSEUS_WORLD_LEDGER: join(dir, 'missing.jsonl') })).toBeNull();

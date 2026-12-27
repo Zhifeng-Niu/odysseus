@@ -5,7 +5,7 @@ import type { ToolRegistry } from '../tools/registry.js';
 import type { TraceRecorder } from '../trace/recorder.js';
 import type { TraceEvent, TraceEventInput } from '../trace/events.js';
 import type { CurveEntry } from './rsi-curve.js';
-import { readCurve } from './rsi-curve.js';
+import { openCurve } from './rsi-curve.js';
 import { runCycles } from './run-cycles.js';
 import { evaluateTaskRevision, withWorktree, type RevisionVerdict } from './task-revision.js';
 import { runWaypoint } from '../agent/waypoint.js';
@@ -294,7 +294,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
         if (!probe.passed) gapProbes.add(probe.id);
       }
     }
-    state.curve = await readCurve(options.curvePath);
+    state.curve = await openCurve(options.curvePath);
     state.lessons = await loadLessons(options.lessonsPath);
     state.selfModel = withCapabilities(await loadSelfModel(selfModelPath), verifiedCapabilities(before));
     state.ledger = await readLedger(ledgerPath);
@@ -437,7 +437,7 @@ export async function runSelfImprovementLoop(options: LoopOptions): Promise<Loop
   async function worldAsItAsked(): Promise<string | null> {
     const path = worldLedgerPath();
     if (path === null) return null;
-    return formatWorldForPrompt(await readTurns(path));
+    return formatWorldForPrompt(await readTurns(path, { traceDir: join(dirname(path), 'sessions') }));
   }
 
   async function actExam(proposal: Proposal, before: FitnessMeasurement): Promise<ActionResult> {

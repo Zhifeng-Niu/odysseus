@@ -35,6 +35,9 @@ export const MINIMUM_CONTROL_PLANE_PATHS: readonly string[] = [
   'src/measure/baseline-tasks.ts',
   'src/measure/task-suite.ts',
   'src/measure/probes.ts',
+  // The unit dimension runs the tree's own test command; its definition is the judge's.
+  'package.json',
+  'vitest.config.ts',
   'CLAUDE.md',
   'identity/contract.md',
 ];

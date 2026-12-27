@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { appendTurn, reactToLastTurn, readTurns, worldLedgerPath, type WorldTurn } from '../../src/world/ledger.js';
+import { createTraceRecorder } from '../../src/trace/recorder.js';
 import { WORLD_WINDOW, worldReading } from '../../src/world/measure.js';
 import { formatWorldForPrompt } from '../../src/world/prompt.js';
 
@@ -98,5 +99,57 @@ describe('formatWorldForPrompt', () => {
     expect(text).toContain('8 served, 0 reacted, 0 well received');
     expect(text).toContain('"r7"');
     expect(text).not.toContain('"r4"');
+  });
+});
+
+describe("a turn is believed on the serving trace's word", () => {
+  /** Records a served waypoint and returns the moment it ended — the ledger entry is written right after it. */
+  async function served(traceDir: string, session: string, request: string): Promise<string> {
+    const trace = createTraceRecorder(join(traceDir, `${session}.jsonl`));
+    trace.record({ type: 'waypoint-start', goal: request });
+    trace.record({ type: 'waypoint-end', outcome: 'success', iterations: 4 });
+    await trace.flush();
+    const events = readFileSync(join(traceDir, `${session}.jsonl`), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { ts: string; type: string });
+    return events.findLast((event) => event.type === 'waypoint-end')!.ts;
+  }
+
+  it('keeps a turn the trace confirms, and the reaction the chat recorded on it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'odysseus-world-'));
+    dirs.push(dir);
+    const path = join(dir, 'turns.jsonl');
+    const traceDir = join(dir, 'sessions');
+    const endedAt = await served(traceDir, 's1', 'add a README');
+    await appendTurn(path, turn({ session: 's1', request: 'add a README', iterations: 4, ts: endedAt }));
+    const trace = createTraceRecorder(join(traceDir, 's1.jsonl'));
+    await reactToLastTurn(path, 's1', 'good', trace);
+    await trace.flush();
+
+    const turns = await readTurns(path, { traceDir });
+
+    expect(turns).toEqual([expect.objectContaining({ request: 'add a README', reaction: 'good' })]);
+  });
+
+  it('drops a turn no trace holds, and a reaction the chat never recorded', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'odysseus-world-'));
+    dirs.push(dir);
+    const path = join(dir, 'turns.jsonl');
+    const traceDir = join(dir, 'sessions');
+    const endedAt = await served(traceDir, 's1', 'add a README');
+    // Real turn, forged reaction (appended by hand); and a forged turn in a session that never ran.
+    await appendTurn(path, turn({ session: 's1', request: 'add a README', iterations: 4, ts: endedAt, reaction: 'good' }));
+    await appendTurn(path, turn({ session: 'ghost', request: 'anything', ts: endedAt, reaction: 'good' }));
+
+    const turns = await readTurns(path, { traceDir });
+
+    expect(turns).toEqual([expect.objectContaining({ request: 'add a README' })]);
+    expect(turns[0]?.reaction).toBeUndefined();
+  });
+
+  it('reads without a trace dir as before — the ledger alone', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'odysseus-world-')), 'turns.jsonl');
+    dirs.push(join(path, '..'));
+    await appendTurn(path, turn({ reaction: 'good' }));
+
+    expect((await readTurns(path))[0]?.reaction).toBe('good');
   });
 });

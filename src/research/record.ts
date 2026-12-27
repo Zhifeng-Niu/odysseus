@@ -24,7 +24,8 @@ export type RecordKind =
   | 'decision'
   | 'stage'
   | 'compaction'
-  | 'waypoint';
+  | 'waypoint'
+  | 'world';
 
 export type RecordMode = 'loop' | 'serving';
 
@@ -93,6 +94,8 @@ export function createClassifier(mode: RecordMode) {
         return [{ ts, kind: 'compaction', mode, phase, goal, data: { beforeChars: event.beforeChars, afterChars: event.afterChars } }];
       case 'measure':
         return [{ ts, kind: 'measure', mode, phase: 'cycle', goal: '', data: { score: event.score, ...(event.generation !== undefined ? { generation: event.generation } : {}) } }];
+      case 'reaction':
+        return [{ ts, kind: 'world', mode, phase: 'serving', goal: event.request, data: { session: event.session, reaction: event.reaction } }];
       case 'decision':
         return [{ ts, kind: 'decision', mode, phase: 'cycle', goal: '', data: { verdict: event.verdict, ...(event.delta !== undefined ? { delta: event.delta } : {}), ...(event.commit ? { commit: event.commit } : {}), proposal: event.proposal } }];
       case 'stage':

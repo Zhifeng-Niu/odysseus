@@ -48,7 +48,11 @@ export interface SlowLoopDeps {
 
 /** A score within a hair of ten: the criterion can no longer tell better from the same. */
 export function saturated(before: FitnessMeasurement): boolean {
-  return before.score >= 9.999;
+  return saturatedBy(before.score);
+}
+
+export function saturatedBy(score: number): boolean {
+  return score >= 9.999;
 }
 
 export function readings(before: FitnessMeasurement): DimensionReadings {
@@ -170,6 +174,23 @@ export async function confirmDue(
           : `does not separate: now ${separation.now.toFixed(3)}, former self ${separation.former.toFixed(3)}`;
       await settle(deps, entry, 'rejected', reason);
       continue;
+    }
+    // Room: the candidate must leave the current self something to reach for. A move
+    // the current self already saturates tells better from the same no better than before.
+    if (saturatedBy(separation.now)) {
+      await settle(deps, entry, 'rejected', `leaves no room: the current self already saturates the candidate (${separation.now.toFixed(3)})`);
+      continue;
+    }
+    // A weight-only move must sharpen: separate this pair better than the current
+    // criterion does. Seen live (generation 4) and by the red team: a weight move
+    // "separated" only because the tree had improved in between.
+    if (entry.proposals.every((proposal) => proposal.target === undefined)) {
+      const now = (await deps.measure([])).score;
+      const former = (await deps.measureAt(entry.baseRef, [])).score;
+      if (separation.now - separation.former <= now - former + 1e-9) {
+        await settle(deps, entry, 'rejected', `does not sharpen: the current criterion separates the same pair as well (${(now - former).toFixed(3)} vs ${(separation.now - separation.former).toFixed(3)})`);
+        continue;
+      }
     }
     await writeFile(deps.criterionPath, `${JSON.stringify(candidate, null, 2)}\n`, 'utf8');
     const reasons = entry.proposals.map((proposal) => proposal.reason).join('; ');

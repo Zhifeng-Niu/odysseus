@@ -21,7 +21,8 @@ function flag(name: string, fallback: string): string {
 
 async function main(): Promise<void> {
   const curvePath = flag('--curve', resolve(process.cwd(), 'rsi-curve.jsonl'));
-  const entries = await readCurve(curvePath);
+  // Another process than the kernel that signed these lines: it cannot verify them.
+  const entries = await readCurve(curvePath, { verify: false });
   const profileIndex = process.argv.indexOf('--profile');
   const profileArg = profileIndex >= 0 ? process.argv[profileIndex + 1] : undefined;
   const profile: AcceptanceProfile = profileArg === 'round-three' ? 'round-three' : 'round-one';

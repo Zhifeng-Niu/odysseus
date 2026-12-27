@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendCurveEntry, curveSummary, readCurve, type CurveEntry } from '../../src/improve/rsi-curve.js';
+import { appendCurveEntry, curveSummary, openCurve, readCurve, type CurveEntry } from '../../src/improve/rsi-curve.js';
 import { CONTROL_PLANE_PATHS, guardControlPlane } from '../../src/improve/control-plane.js';
 
 let dir: string;
@@ -35,8 +35,10 @@ describe('rsi-curve', () => {
   it('reads an empty curve when the file is missing and skips corrupt lines', async () => {
     expect(await readCurve(join(dir, 'none.jsonl'))).toEqual([]);
 
+    // A hand-written file is a curve from an earlier run: opening it signs its lines.
     const path = join(dir, 'rsi-curve.jsonl');
     writeFileSync(path, 'garbage\n' + JSON.stringify(entry({ proposal: 'ok' })) + '\n');
+    await openCurve(path);
     expect((await readCurve(path)).map((item) => item.proposal)).toEqual(['ok']);
   });
 

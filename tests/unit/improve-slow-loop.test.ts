@@ -83,6 +83,48 @@ describe('confirmDue on a saturated criterion', () => {
     expect((await readHistory(deps.historyPath)).map((entry) => entry.status)).toEqual(['proposed', 'applied']);
   });
 
+  it('applies a weight move that sharpens: the former self falls further behind under it than under the current criterion', async () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'odysseus-slow-'));
+    dirs.push(scratch);
+    const cwd = makeRepo();
+    dirs.push(cwd);
+    // Now: human 1.0, one gain. Former self: human 0.5, no gain. Moving weight toward
+    // the human baseline (5/3/1/1) widens the gap: 3.5 under the candidate, 3 under 4/3/2/1.
+    const deps: SlowLoopDeps = {
+      ...depsFor(cwd, scratch, { now: 8, former: 7 }),
+      measure: async () => measurement(8, 1),
+      // args carry --criterion <file> for the candidate; empty for the current criterion.
+      measureAt: async (_ref: string, args: readonly string[]) => (args.length === 0 ? measurement(5, 0) : measurement(4.5, 0)),
+    };
+    await queueProposals(deps, [{ dimension: 'human', weight: 5, reason: 'the baseline is where losses concentrate', evidence: 'curve' }, { dimension: 'unit', weight: 1, reason: 'green throughout', evidence: 'curve' }], { cycle: 1, baseRef: 'HEAD', generation: 1 });
+
+    const confirmed = await confirmDue(deps, { cycle: 4, current: DEFAULT_CRITERION, readings: { human: 1, authored: 1, unit: 1, probes: 1 } });
+
+    expect(confirmed.changed).toBe(true);
+    expect(confirmed.criterion.dimensions.find((d) => d.name === 'human')?.weight).toBe(5);
+  });
+
+  it('refuses a weight move that leaves no room: the current self already saturates the candidate', async () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'odysseus-slow-'));
+    dirs.push(scratch);
+    const cwd = makeRepo();
+    dirs.push(cwd);
+    // Everything at its target now; the former self one gain behind — the move separates,
+    // but the current self scores a flat 10 under the candidate, so nothing has room to grow.
+    const deps: SlowLoopDeps = {
+      ...depsFor(cwd, scratch, { now: 10, former: 9 }),
+      measure: async (args) => measurement(10, 3),
+      measureAt: async (_ref: string, args: readonly string[]) => (args.length === 0 ? measurement(9, 2) : measurement(9, 2)),
+    };
+    await queueProposals(deps, [{ dimension: 'human', weight: 5, reason: 'baseline is binding', evidence: 'curve' }, { dimension: 'unit', weight: 1, reason: 'green', evidence: 'curve' }], { cycle: 1, baseRef: 'HEAD', generation: 1 });
+
+    const confirmed = await confirmDue(deps, { cycle: 4, current: DEFAULT_CRITERION, readings: { human: 1, authored: 3, unit: 1, probes: 1 } });
+
+    expect(confirmed.changed).toBe(false);
+    expect((await readHistory(deps.historyPath)).at(-1)).toMatchObject({ status: 'rejected' });
+    expect((await readHistory(deps.historyPath)).at(-1)?.reason).toMatch(/no room/);
+  });
+
   it('still refuses a weight-only move at saturation: everything is at its target under any weights', async () => {
     const scratch = mkdtempSync(join(tmpdir(), 'odysseus-slow-'));
     dirs.push(scratch);

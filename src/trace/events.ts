@@ -13,6 +13,7 @@ export type TraceEventInput =
   | { type: 'stage'; stage: string }
   | { type: 'measure'; score: number; generation?: number }
   | { type: 'decision'; verdict: string; delta?: number; commit?: string; proposal: string }
+  | { type: 'reaction'; session: string; reaction: 'good' | 'bad'; request: string }
   | {
       type: 'waypoint-end';
       outcome: WaypointOutcome;
