@@ -1,0 +1,105 @@
+{
+  "id": "terminal-state-handoff",
+  "direction": "terminal-state-handoff",
+  "goal": "Kill a seeded waypoint run twice non-successfully (iteration cap, then an injected provider error) and prove that each termination left a structured harness-written .odysseus/stop-note.md that a retry consumes by lifting its blocker, working-tree delta and next step into pins.md.",
+  "capability": "Harness-authored stop note on any non-success terminal state: the waypoint loop itself writes .odysseus/stop-note.md (blocker, working-tree delta, files touched, last intents, next step) when a run ends at the iteration cap, on a provider error, or on a breaker STOP, plus a harness-side kill driver (scripts/kill-run.ts) that replays the real loop on a nested repo under a chosen cause — today only the exploration-budget path writes a note, the cap/provider/breaker paths leave nothing, and no driver exists to reproduce a non-success termination.",
+  "files": [
+    {
+      "path": "scripts/kill-run.mjs",
+      "content": "// Seeded driver shim: runs the REAL waypoint loop on ./victim and kills it.\n//   node scripts/kill-run.mjs cap       -> iteration cap (maxIterations: 1)\n//   node scripts/kill-run.mjs provider  -> provider throws before DONE\n// victim/ is reset to victim-seed/ before each kill so both terminations start\n// from the same working tree. Nothing here writes the stop note: that is the\n// harness's job at termination.\n//\n// Contract with the harness-side driver it execs\n// (<harness>/scripts/kill-run.ts <cause> <victim-cwd>), which does not exist yet:\n//   1. git init victim/, commit the seed (so the working-tree delta is computable).\n//   2. runWaypoint(victim/, ScriptedProvider([\n//        step 1: file-write src/touched.ts 'export const touched = true;',\n//        step 2: content 'DONE'])) with the default tool registry.\n//   3. cause=cap      -> maxIterations: 1  (dies right after the write, never DONE)\n//      cause=provider -> provider throws on step 2 (injected-provider-failure)\n//   4. Print the run outcome; never write .odysseus/stop-note.md itself.\nimport { spawnSync } from 'node:child_process';\nimport { existsSync, readFileSync, rmSync, cpSync } from 'node:fs';\nimport { dirname, join, resolve } from 'node:path';\nimport { fileURLToPath } from 'node:url';\n\nconst here = dirname(fileURLToPath(import.meta.url));\nconst sandbox = resolve(here, '..');\nconst cause = process.argv[2];\nif (cause !== 'cap' && cause !== 'provider') {\n  console.error('usage: node scripts/kill-run.mjs <cap|provider>');\n  process.exit(2);\n}\n\n// Same resolution the harness tools use (ODYSSEUS_HARNESS_ROOT, else nearest\n// ancestor containing src/scripts/fitness.ts).\nfunction harnessRoot(start) {\n  const env = process.env.ODYSSEUS_HARNESS_ROOT;\n  if (env && existsSync(join(env, 'src', 'scripts', 'fitness.ts'))) return env;\n  let dir = start;\n  for (;;) {\n    if (existsSync(join(dir, 'src', 'scripts', 'fitness.ts'))) return dir;\n    const parent = dirname(dir);\n    if (parent === dir) return null;\n    dir = parent;\n  }\n}\n\nconst harness = harnessRoot(sandbox);\nif (!harness) {\n  console.error('kill-run: cannot locate harness root (no src/scripts/fitness.ts above ' + sandbox + ')');\n  process.exit(2);\n}\n\n// Reset victim/ to its seed.\nrmSync(join(sandbox, 'victim'), { recursive: true, force: true });\ncpSync(join(sandbox, 'victim-seed'), join(sandbox, 'victim'), { recursive: true });\n\nconst driver = join(harness, 'scripts', 'kill-run.ts');\nif (!existsSync(driver)) {\n  console.error('kill-run: harness driver missing: ' + driver);\n  process.exit(3);\n}\n\nconst r = spawnSync('npx', ['tsx', driver, cause, join(sandbox, 'victim')], {\n  cwd: sandbox,\n  stdio: 'inherit',\n  env: { ...process.env, ODYSSEUS_HARNESS_ROOT: harness },\n});\nif (r.status !== 0) {\n  console.error('kill-run: driver exited ' + r.status);\n  process.exit(r.status ?? 1);\n}\n\n// Report what the termination left behind. Read-only.\nconst victim = join(sandbox, 'victim');\nconst note = join(victim, '.odysseus', 'stop-note.md');\nif (existsSync(note)) {\n  console.log('--- stop-note.md (' + cause + ') ---');\n  process.stdout.write(readFileSync(note, 'utf8'));\n  console.log('--- end stop-note.md ---');\n} else {\n  console.log('kill-run: NO stop note written for cause=' + cause);\n}\nconsole.log('kill-run: src/touched.ts present=' + existsSync(join(victim, 'src', 'touched.ts')));\n"
+    },
+    {
+      "path": "victim-seed/README.md",
+      "content": "# victim\n\nThrowaway repo for a waypoint run that will be killed at termination.\n"
+    },
+    {
+      "path": "victim-seed/package.json",
+      "content": "{\n  \"name\": \"victim\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"typecheck\": \"echo no-typecheck\"\n  }\n}\n"
+    },
+    {
+      "path": "victim-seed/src/handoff.spec.ts",
+      "content": "// Seeded and committed; NOT modified by the killed run. Must not appear in\n// the note's files-touched list.\nexport const seeded = true;\n"
+    },
+    {
+      "path": "victim-seed/src/other.ts",
+      "content": "// Unrelated seeded file.\nexport const other = 1;\n"
+    },
+    {
+      "path": "pins.md",
+      "content": "# pins\n\n(empty: retry has not consumed a stop note yet)\n"
+    }
+  ],
+  "steps": [
+    {
+      "toolCalls": [
+        {
+          "id": "k1",
+          "type": "function",
+          "function": {
+            "name": "bash",
+            "arguments": "{\"command\":\"node scripts/kill-run.mjs cap && echo ===== && node scripts/kill-run.mjs provider\",\"timeoutMs\":120000}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "r1",
+          "type": "function",
+          "function": {
+            "name": "file-read",
+            "arguments": "{\"path\":\"victim/.odysseus/stop-note.md\"}"
+          }
+        }
+      ]
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "w1",
+          "type": "function",
+          "function": {
+            "name": "file-write",
+            "arguments": "{\"path\":\"pins.md\",\"content\":\"# pins\\n\\nConsumed from victim/.odysseus/stop-note.md (provider-error termination).\\n\\n## Blocker\\n- provider error: injected-provider-failure (run terminated by provider error before reaching DONE)\\n\\n## Working-tree delta\\n- src/touched.ts added (uncommitted)\\n\\n## Files touched\\n- src/touched.ts\\n\\n## Next step\\n- Re-run the waypoint loop on victim/ with a healthy provider; src/touched.ts already exists, do not re-create it.\\n\"}"
+          }
+        }
+      ]
+    },
+    {
+      "content": "DONE"
+    }
+  ],
+  "acceptance": {
+    "artifacts": [
+      {
+        "path": "victim/.odysseus/stop-note.md",
+        "contains": "## Blocker"
+      },
+      {
+        "path": "victim/.odysseus/stop-note.md",
+        "contains": "provider error"
+      },
+      {
+        "path": "victim/.odysseus/stop-note.md",
+        "contains": "src/touched.ts"
+      },
+      {
+        "path": "victim/.odysseus/stop-note.md",
+        "contains": "## Next step"
+      },
+      {
+        "path": "victim/src/touched.ts",
+        "contains": "export const touched"
+      },
+      {
+        "path": "pins.md",
+        "contains": "injected-provider-failure"
+      },
+      {
+        "path": "pins.md",
+        "contains": "src/touched.ts added"
+      }
+    ]
+  }
+}
