@@ -240,3 +240,12 @@ trace 里的机制（研究记录能直接看到）：这一回合 **19 次压�
 同一份反思里它对自己量得很准："Re-read loops persist at scale: one run consumed 101 iterations / 106 calls re-reading five files; cycle averages rereads 23.1 and elided-before-use 4907%"；"Max-iteration endings carry no handoff: the capped authoring a1 left no note and its retry needed 92 iterations, versus 15 when a STOP note existed"。
 
 **读数（用户的问题：它自己能不能反思出来）**：**看见了一半**。BAD 回合进了它的眼睛，被如实记成弱点，带着数字；但没有变成方向——梦仍旧朝着出题的病去想。三个新方向里有一个（first-write-deadline）要动循环本身，算"改框架"，但不是为了世界。世界在它的自我模型里现在是"一条被承认的弱点"，还不是"一道要做的题"。下一次反思（开放方向回到 6，闸又关上）前，账本里若再没有新回合，这个状态不会变。
+
+## 第七轮：服务运行时的管道（2026-12-27）
+
+用户的方向："我想把 Odysseus 推进到 Proactive Personal Agent"；诊断是它缺的几乎都是环境（40 轮就死的服务面、94% 的省略、不能边做边说、"进化自己"没有进循环的入口）；用户选"先做交接与流式"。
+
+- **跨回合交接**（`src/world/serve.ts`）：没做完的回合（abandoned / failure）把它自己的最后的话写进用户工作区的 `.odysseus/handoff.md`，下一轮开始时读回、附在请求后面；成功的回合清掉。接的是循环里它自己第三轮建的 stop-note 这条管道，不发明新机制。
+- **流式输出**（`src/world/live.ts` + `chat.ts`）：一个被动的 trace 分叉——它说的话在说的时候出现，工具调用显示命令或路径，压缩发生时显示一行 `context compacted 58000 → 3000 chars`；回合结束只打一行账（结局、轮数、token、是否留了交接）。不碰它的上下文和策略。
+- 世界账本的回合带上了 token 消耗。
+- 冒烟（真实模型）：3 轮上限的回合留了交接（"…the summary file was never written, so the goal is not achieved. One more turn with a file write would finish"），下一轮"继续"读到了；两次都 abandoned——第二次是"已完成"没被当作 DONE（它的协议问题，不动），且 7 轮里压缩了一次 22K→1K。

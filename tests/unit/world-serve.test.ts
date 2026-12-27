@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -91,5 +91,41 @@ describe('the exploration cap in service', () => {
     const served = await runWaypoint({ cwd, goal: 'what does notes.txt hold?', provider: lifted, registry: registry(), maxIterations: 12, explorationCap: Number.POSITIVE_INFINITY });
     expect(served.outcome).toBe('success');
     expect(served.finalText).toContain('one line');
+  });
+});
+
+describe('the handoff between served turns', () => {
+    it("keeps the agent's own words from a turn that did not finish, and hands them to the next", async () => {
+    const cwd = workdir();
+    const handoffPath = join(cwd, '.odysseus', 'handoff.md');
+    const first = new ScriptedProvider([
+      callTool('file-read', { path: 'notes.txt' }),
+      reply('STOP\n\nBlocker: out of iterations before the write. Next: write the gateway script in small pieces.'),
+    ]);
+    const second = new ScriptedProvider([reply('Picked up where I stopped. Wrote the script.\nDONE')]);
+
+    const stalledTurn = await serveTurn({ cwd, request: 'build the gateway', session: 's1', provider: first, registry: registry(), ledger: null, handoffPath });
+    expect(stalledTurn.outcome).toBe('abandoned');
+    const note = readFileSync(handoffPath, 'utf8');
+    expect(note).toContain('build the gateway');
+    expect(note).toContain('Next: write the gateway script in small pieces.');
+
+    const resumed = await serveTurn({ cwd, request: '继续', session: 's1', provider: second, registry: registry(), ledger: null, handoffPath });
+    const seen = JSON.stringify(second.options[0]?.history ?? second.prompts[0]);
+    expect(seen).toContain('build the gateway');
+    expect(seen).toContain('Next: write the gateway script in small pieces.');
+    expect(resumed.outcome).toBe('success');
+    expect(existsSync(handoffPath)).toBe(false);
+  });
+
+  it('does not hand off a finished turn, and writes nothing without a handoff path', async () => {
+    const cwd = workdir();
+    const done = new ScriptedProvider([reply('All done.\nDONE')]);
+    await serveTurn({ cwd, request: 'hi', session: 's1', provider: done, registry: registry(), ledger: null, handoffPath: join(cwd, '.odysseus', 'handoff.md') });
+    expect(existsSync(join(cwd, '.odysseus', 'handoff.md'))).toBe(false);
+
+    const noPath = new ScriptedProvider([reply('STOP\n\nnope')]);
+    const turn = await serveTurn({ cwd, request: 'hi', session: 's1', provider: noPath, registry: registry(), ledger: null, handoffPath: null });
+    expect(turn.outcome).toBe('abandoned');
   });
 });

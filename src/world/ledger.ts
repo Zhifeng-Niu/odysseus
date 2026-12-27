@@ -22,6 +22,8 @@ export interface WorldTurn {
   iterations: number;
   /** The agent's last words to the world. */
   reply: string;
+  /** What the turn spent. */
+  tokens?: { input: number; output: number };
   reaction?: Reaction;
 }
 

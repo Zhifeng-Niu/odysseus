@@ -19,9 +19,11 @@ import { loadConfig } from '../config.js';
 import { GLMProvider } from '../llm/glm.js';
 import { createDefaultRegistry } from '../tools/default-registry.js';
 import { createTraceRecorder } from '../trace/recorder.js';
+import type { TraceRecorder } from '../trace/recorder.js';
 import { createResearchRecorder } from '../research/record.js';
-import { reactToLastTurn, worldLedgerPath } from '../world/ledger.js';
+import { reactToLastTurn, worldLedgerPath, type WorldTurn } from '../world/ledger.js';
 import { SERVE_MISSION, serveTurn } from '../world/serve.js';
+import { createLiveTrace } from '../world/live.js';
 
 interface ChatArgs {
   cwd: string;
@@ -73,11 +75,25 @@ async function main(): Promise<void> {
   const registry = createDefaultRegistry();
   const ledger = worldLedgerPath() ?? resolve(args.cwd, '.odysseus', 'world.jsonl');
   // Same passive research record as the loop's, in serving mode.
-  const trace = createResearchRecorder({
+  const research = createResearchRecorder({
     inner: createTraceRecorder(join(dirname(ledger), 'sessions', `${args.session}.jsonl`)),
     ledgerPath: join(dirname(ledger), 'research', 'record.jsonl'),
     mode: 'serving',
   });
+  // The live view is another passive tap: the person sees the agent's words
+  // as it says them and its actions as it takes them.
+  let spoke = false;
+  const live = createLiveTrace((line) => {
+    spoke = true;
+    console.log(line);
+  });
+  const trace = {
+    record(event: Parameters<TraceRecorder['record']>[0]) {
+      research.record(event);
+      live.record(event);
+    },
+    flush: () => research.flush(),
+  };
   const contract = identityContract(process.cwd());
   const mission = contract ? `${SERVE_MISSION}\n\nIdentity contract:\n${contract}` : SERVE_MISSION;
   const serve = (request: string) =>
@@ -85,7 +101,7 @@ async function main(): Promise<void> {
 
   if (args.once !== undefined) {
     const turn = await serve(args.once);
-    console.log(turn.reply || `(no reply: ${turn.outcome})`);
+    console.log(footer(turn, spoke));
     return;
   }
 
@@ -103,10 +119,18 @@ async function main(): Promise<void> {
       console.log(reacted ? `recorded ${reaction} — "${reacted.request.slice(0, 60)}"` : 'nothing to react to');
       continue;
     }
-    process.stdout.write('… ');
+    spoke = false;
     const turn = await serve(input);
-    console.log(turn.reply || `(no reply: ${turn.outcome}, ${turn.iterations} iterations)`);
+    console.log(footer(turn, spoke));
   }
 }
 
 await main();
+
+/** What closes a turn on screen: the words were already shown as they came; what is left is the account. */
+function footer(turn: WorldTurn, spoke: boolean): string {
+  const tokens = turn.tokens ? ` · ${Math.round(turn.tokens.input / 1000)}k in / ${Math.round(turn.tokens.output / 1000)}k out` : '';
+  const handoff = turn.outcome === 'success' ? '' : ' · left a handoff for the next turn';
+  const account = `— ${turn.outcome}, ${turn.iterations} iterations${tokens}${handoff}`;
+  return spoke ? account : `${turn.reply || `(no reply: ${turn.outcome})`}\n${account}`;
+}
