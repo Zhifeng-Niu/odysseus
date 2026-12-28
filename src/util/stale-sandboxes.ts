@@ -22,9 +22,21 @@ export async function sweepStaleSandboxes(
   for (const entry of entries) {
     if (!entry.isDirectory() || !SANDBOX_PREFIXES.some((prefix) => entry.name.startsWith(prefix))) continue;
     const path = join(dir, entry.name);
-    if (now - (await stat(path)).mtimeMs < maxAgeMs) continue;
+    let mtimeMs: number;
+    try {
+      mtimeMs = (await stat(path)).mtimeMs;
+    } catch (error) {
+      // Another run's cleanup may take it between listing and stat.
+      if (hasCode(error, 'ENOENT')) continue;
+      throw error;
+    }
+    if (now - mtimeMs < maxAgeMs) continue;
     await rm(path, { recursive: true, force: true });
     swept.push(path);
   }
   return swept;
+}
+
+function hasCode(error: unknown, code: string): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === code;
 }
